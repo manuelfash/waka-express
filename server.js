@@ -9,7 +9,7 @@ const { parseLocation } = require('./lib/location');
 
 const root = __dirname;
 const port = Number(process.env.PORT) || 4173;
-const host = process.env.HOST || '127.0.0.1';
+const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 const sessionHours = 12;
 const runDurationMinutes = Number(process.env.RUN_DURATION_MINUTES) || 150;
 const turnaroundMinutes = Number(process.env.RUN_TURNAROUND_MINUTES) || 30;
