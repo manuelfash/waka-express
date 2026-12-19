@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f6f7f3" />
+    <meta name="description" content="Waka Express — smarter, shared deliveries from Computer Village." />
+    <title>Waka Express · Dispatch desk</title>
+    <link rel="icon" type="image/png" href="assets/wakatron-favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <section class="auth-gate" id="authGate">
+      <form class="auth-card" id="loginForm">
+        <img src="assets/wakatron-logo.png" alt="Wakatrón" class="auth-logo" />
+        <p class="eyebrow">WAKA EXPRESS</p>
+        <h1>Sign in to your workspace</h1>
+        <p class="auth-copy">Use the account provided by your Waka Express administrator.</p>
+        <label class="field"><span>Email address</span><input type="email" name="email" autocomplete="username" required /></label>
+        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required /></label>
+        <p class="auth-error" id="loginError" role="alert"></p>
+        <button class="primary-button" type="submit" id="loginButton">Sign in <span>→</span></button>
+        <small>Need an account? Contact your Waka Express administrator.</small>
+      </form>
+    </section>
+    <div class="app-shell hidden" id="appShell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#customer" aria-label="Waka Express home">
+          <img class="brand-logo" src="assets/wakatron-logo.png" alt="Wakatrón" />
+          <span class="brand-copy"><strong>Express</strong><small id="brandModeLabel">BUSINESS PORTAL</small></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Main navigation">
+          <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span><span>Overview</span></button>
+          <button class="nav-item" data-view="deliveries"><span class="nav-icon">▤</span><span>Deliveries</span><span class="nav-count" id="deliveryNavCount">0</span></button>
+          <button class="nav-item" data-view="routes"><span class="nav-icon">↗</span><span>Runs</span></button>
+          <button class="nav-item" data-view="service-areas"><span class="nav-icon">⌖</span><span>Service areas</span></button>
+          <button class="nav-item" data-view="riders"><span class="nav-icon">♙</span><span>Riders</span><span class="nav-count" id="riderNavCount">0</span></button>
+          <button class="nav-item" data-view="stores"><span class="nav-icon">▦</span><span>Customers</span></button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="help-card"><div class="help-icon">✳</div><strong>Need a hand?</strong><p>Your dispatch team is one message away.</p><button id="helpBtn">Contact support <span>↗</span></button></div>
+          <button class="profile" id="sidebarSignOut"><span class="avatar">W</span><span class="profile-copy"><strong id="sidebarUserName">Waka Express</strong><small id="sidebarUserEmail"></small></span><span class="profile-more">↗</span></button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <button class="mobile-menu" id="menuBtn" aria-label="Open menu">☰</button>
+          <div class="breadcrumb"><span>Waka Express</span><b>/</b><strong id="crumbTitle">Business portal</strong></div>
+          <div class="top-actions"><div class="today-label"><span class="live-dot"></span><span id="todayText">Today</span></div><button class="icon-button admin-only" id="notificationBtn" aria-label="Notifications">♧<i></i></button><span class="top-avatar" id="topAvatar">W</span><button class="secondary-button sign-out-button" id="signOutButton" type="button">Sign out</button></div>
+        </header>
+
+        <div class="page-wrap">
+          <section class="view active" id="view-customer">
+            <div class="page-heading"><div><p class="eyebrow">WAKA EXPRESS <span class="eyebrow-dot">•</span> BUSINESS CUSTOMER PORTAL</p><h1>Send a parcel. We’ll take it from here.</h1><p class="subtitle">Choose the closest route, delivery date, and departure, then follow the parcel to drop-off.</p></div><div class="demo-label">PAYMENT SETUP PENDING</div></div>
+            <div class="customer-layout">
+              <form class="booking-card" id="customerBookingForm">
+                <div class="booking-card-head"><div><span class="step-number">01</span><div><h2>Book a pickup</h2><p>Tell us about the parcel and where it’s going.</p></div></div><span class="booking-lock">🔒 Secure booking</span></div>
+                <div class="form-grid">
+                  <label class="field full"><span>Your business account</span><select name="store" required></select></label>
+                  <label class="field full"><span>How should the parcel be handed to the rider?</span><select name="pickupMethod" required><option value="Rider pickup">Rider picks up from my store</option><option value="Self drop-off">I’ll drop it at the dispatch hub</option></select></label>
+                  <label class="field"><span>Recipient name</span><input name="recipient" required placeholder="Person receiving the parcel" /></label>
+                  <label class="field"><span>Recipient phone</span><input name="phone" required inputmode="tel" placeholder="080 1234 5678" /></label>
+                  <label class="field full" id="pickupAddressField"><span>Pickup address · your store</span><input name="pickupAddress" required placeholder="Shop name, Computer Village, Ikeja" /></label>
+                  <label class="field full"><span>Drop-off address · recipient</span><input name="address" required placeholder="Street, landmark, area" /></label>
+                  <label class="field"><span>Local govt / area route · closest to recipient</span><select name="zone" required></select></label>
+                  <label class="field"><span>Delivery date</span><input type="date" name="serviceDate" required /></label>
+                  <label class="field"><span>Departure</span><select name="time" required></select></label>
+                  <label class="field"><span>Parcel description</span><input name="item" required placeholder="e.g. Phone and charger" /></label>
+                  <label class="field"><span>Parcel size</span><select name="size"><option value="Small">Small · fits in a bag</option><option value="Medium">Medium · shoebox size</option><option value="Large">Large · needs extra space</option></select></label>
+                  <label class="field full"><span>Who pays the delivery fee?</span><select name="payer"><option value="business">My business pays now</option><option value="recipient">The recipient pays</option></select></label>
+                </div>
+                <div class="booking-payment"><div><span>Estimated shared-run delivery fee</span><strong id="customerFeePreview">₦1,500</strong><small id="payerHint">Final fee is calculated by the server.</small></div><div class="payment-method" id="paymentMethod"><span class="payment-icon">₦</span><span><strong id="paymentMethodTitle">Payment due</strong><small id="paymentMethodNote">Secure checkout by Paystack</small></span><b>›</b></div></div>
+                <button class="primary-button pay-button" type="submit" id="customerSubmitButton">Book and continue <span>→</span></button>
+                <p class="payment-demo-note">Business-paid parcels use secure Paystack checkout. Recipient-paid parcels are due on receipt and can be dispatched.</p>
+              </form>
+              <aside class="booking-side">
+                <article class="steps-card"><p class="eyebrow">HOW IT WORKS</p><h2>From your shop to their door.</h2><div class="booking-step"><span class="step-icon">▤</span><div><strong>1. Book delivery</strong><p>Choose a run; payment checkout will be added next.</p></div></div><div class="booking-step"><span class="step-icon">⌖</span><div><strong>2. Rider picks up</strong><p>A bike rider comes to your store after dispatch is confirmed.</p></div></div><div class="booking-step"><span class="step-icon">↗</span><div><strong>3. Track progress</strong><p>Follow parcel status as the team updates it.</p></div></div></article>
+                <article class="customer-support"><span>✳</span><div><strong>Need help with a booking?</strong><p>Our Wakatrón dispatch team can help.</p></div></article>
+              </aside>
+            </div>
+            <div class="section-row customer-bookings-heading" id="customerBookingsSection"><div><h2>Your recent bookings</h2><p>Bookings created by your business account and their latest status.</p></div></div>
+            <div class="customer-booking-list" id="customerBookings"></div>
+          </section>
+
+          <section class="view" id="view-rider">
+            <div class="page-heading"><div><p class="eyebrow">WAKA EXPRESS <span class="eyebrow-dot">•</span> RIDER APP</p><h1>Your assigned stops</h1><p class="subtitle">Your active runs, scheduled future routes, and assigned pickups and deliveries.</p></div><label class="rider-select-wrap"><span>RIDER ACCOUNT</span><select id="riderSelect" disabled></select></label></div>
+            <div class="rider-app-banner"><div class="rider-app-banner-icon">↗</div><div><strong>Run details are shared by Wakatrón dispatch.</strong><p>Complete each pickup and update the status so the business customer and admin can follow along.</p></div></div>
+            <article class="rider-location-share hidden" id="riderLocationShare">
+              <div><strong>Live location · admins only</strong><p id="riderLocationStatus">Your location is not being shared.</p><small>Sharing is optional and only runs while this app is open during an active run.</small></div>
+              <button class="secondary-button" id="riderLocationButton" type="button">Share my location</button>
+            </article>
+            <div class="rider-app-summary" id="riderAppSummary"></div>
+            <div class="rider-job-list" id="riderAppJobs"></div>
+            <section class="rider-upcoming-runs hidden" id="riderUpcomingRunsSection"><div class="section-row"><div><h2>Upcoming assigned runs</h2><p>Future routes assigned by dispatch, including runs awaiting parcels.</p></div></div><div class="rider-upcoming-run-list" id="riderUpcomingRuns"></div></section>
+            <div class="section-row rider-history-heading" id="riderHistory"><div><h2>Completed deliveries</h2><p>Your completed parcel history.</p></div></div>
+            <div class="customer-booking-list" id="riderHistoryList"></div>
+          </section>
+
+          <section class="view" id="view-overview">
+            <div class="page-heading">
+              <div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> COMPUTER VILLAGE</p><h1>Good morning, team <span class="wave">✳</span></h1><p class="subtitle">Manage parcel requests from business customers and coordinate their shared runs.</p></div>
+              <button class="primary-button" data-new-delivery><span>＋</span> Record parcel</button>
+            </div>
+
+            <div class="stats-grid">
+              <article class="stat-card"><div class="stat-top"><span>Parcels today</span><span class="stat-icon mint">▤</span></div><strong class="stat-value" id="statParcels">0</strong><div class="stat-foot"><span class="trend-up">↗ <b id="statTrend">0%</b></span><span>vs. yesterday</span><span class="stat-spark">▂▃▂▅▄▆▅</span></div></article>
+              <article class="stat-card"><div class="stat-top"><span>On scheduled runs</span><span class="stat-icon lilac">◷</span></div><strong class="stat-value" id="statRuns">0</strong><div class="stat-foot"><span class="neutral-pill">Across <b id="statZones">0</b> zones</span><span class="stat-spark purple">▂▄▃▅▄▆▅</span></div></article>
+              <article class="stat-card"><div class="stat-top"><span>Average saving</span><span class="stat-icon peach">↘</span></div><strong class="stat-value" id="statSaving">₦0</strong><div class="stat-foot"><span class="trend-up">↗ pooled pricing</span><span class="stat-spark orange">▂▃▅▄▆▅▇</span></div></article>
+              <article class="stat-card"><div class="stat-top"><span>Delivered</span><span class="stat-icon blue">✓</span></div><strong class="stat-value" id="statDelivered">0%</strong><div class="stat-foot"><span class="neutral-pill"><b id="statDeliveredCount">0</b> parcels completed</span><span class="stat-spark blue-lines">▂▃▂▅▆▅▇</span></div></article>
+            </div>
+
+            <div class="section-row"><div><h2>Today’s runs</h2><p>Scheduled departures with their assigned parcels and riders.</p></div><button class="text-button" data-go="routes">View all runs <span>→</span></button></div>
+            <div class="run-grid" id="overviewRuns"></div>
+
+            <div class="section-row rider-section-heading"><div><h2>Rider monitoring</h2><p>Pickup progress and route assignment.</p></div></div>
+            <div class="rider-grid" id="riderGrid"></div>
+            <div class="section-row live-map-heading"><div><h2>Live rider locations</h2><p>Only riders actively sharing during an in-progress run. Locations expire after two minutes without an update.</p></div><button class="secondary-button" id="refreshRiderMap" type="button">Refresh map</button></div>
+            <section class="live-map-card admin-only">
+              <div class="live-map-status" id="riderMapStatus" role="status">Waiting for active riders to share their location.</div>
+              <div id="riderLiveMap" aria-label="Live map of riders sharing their locations"></div>
+              <p class="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.</p>
+            </section>
+
+            <div class="section-row delivery-section-heading"><div><h2>Recent deliveries</h2><p>Latest parcels added to your dispatch desk.</p></div><button class="text-button" data-go="deliveries">All deliveries <span>→</span></button></div>
+            <div class="table-card mobile-card-table"><div class="table-toolbar"><div class="table-title">Parcel activity <span class="soft-count" id="activityCount">0</span></div><button class="filter-button" id="activityFilter">☷ <span>All statuses</span>⌄</button></div><div class="table-scroll"><table><thead><tr><th>PARCEL</th><th>BUSINESS CUSTOMER</th><th>DESTINATION</th><th>ROUTE RUN</th><th>RIDER</th><th>FEE</th><th>PAYMENT</th><th>STATUS</th><th></th></tr></thead><tbody id="recentRows"></tbody></table></div><div class="mobile-parcel-list" id="recentMobileCards"></div><div class="empty-state hidden" id="emptyRecent"><div>▤</div><strong>No deliveries yet</strong><span>Add your first parcel to see it here.</span><button class="text-button" data-new-delivery>＋ Add a delivery</button></div></div>
+          </section>
+
+          <section class="view" id="view-deliveries">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> PARCEL ACTIVITY</p><h1>Deliveries</h1><p class="subtitle">Every business customer’s parcel request and its receiving contact.</p></div><button class="primary-button" data-new-delivery><span>＋</span> Record parcel</button></div>
+            <div class="list-controls"><div class="search-box"><span>⌕</span><input id="deliverySearch" placeholder="Search tracking ID, business or area" /></div><div class="filter-tabs" id="statusTabs"><button class="selected" data-status="All">All <b id="countAll">0</b></button><button data-status="Awaiting pickup">Awaiting pickup <b id="countAwaiting">0</b></button><button data-status="Awaiting hub drop-off">Hub drop-off <b id="countHubDrop">0</b></button><button data-status="At dispatch hub">At dispatch hub <b id="countHubReady">0</b></button><button data-status="Rider assigned">Rider assigned <b id="countAssigned">0</b></button><button data-status="Picked up">Picked up <b id="countPickedUp">0</b></button><button data-status="In transit">In transit <b id="countTransit">0</b></button><button data-status="Delivered">Delivered <b id="countDelivered">0</b></button></div></div>
+            <div class="table-card full-table mobile-card-table"><div class="table-scroll"><table><thead><tr><th>PARCEL</th><th>BUSINESS CUSTOMER</th><th>RECIPIENT</th><th>DESTINATION</th><th>ROUTE RUN</th><th>RIDER</th><th>FEE</th><th>PAYMENT</th><th>STATUS</th><th></th></tr></thead><tbody id="deliveryRows"></tbody></table></div><div class="mobile-parcel-list" id="deliveryMobileCards"></div><div class="empty-state hidden" id="emptyDeliveries"><div>▤</div><strong>No matching parcels</strong><span>Try another search or add a new delivery.</span></div></div>
+          </section>
+
+          <section class="view" id="view-routes">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> SHARED DISPATCH</p><h1>Runs</h1><p class="subtitle">Each run is a dated departure for one destination area, with its own rider and parcel manifest.</p></div><div class="page-heading-actions"><button class="secondary-button" data-go="service-areas">Manage service areas</button><button class="primary-button" data-new-delivery><span>＋</span> Add customer parcel</button></div></div>
+            <div class="route-banner"><div class="banner-mark">↗</div><div><strong>One trip. More parcels. Lower fees.</strong><p>Parcels for the same area and departure are grouped into a run for that date.</p></div><span class="banner-side">COMPUTER VILLAGE <b>→</b> LAGOS</span></div>
+            <div class="section-row route-section"><div><h2>Scheduled runs</h2><p>Choose a date to review assignments and parcel manifests.</p></div><label class="run-date-filter"><span>RUN DATE</span><input type="date" id="runDateFilter" aria-label="Filter runs by date" /></label></div>
+            <div class="route-list" id="routeList"></div>
+            <section class="run-detail hidden" id="runDetail" aria-live="polite">
+              <div class="run-detail-heading"><div><p class="eyebrow">RUN MANIFEST</p><h2 id="runDetailTitle"></h2><p id="runDetailDate"></p></div><span class="status-badge" id="runDetailStatus"></span></div>
+              <p class="run-detail-rider" id="runDetailRider"></p>
+              <div class="mobile-parcel-list" id="runDetailParcels"></div>
+            </section>
+          </section>
+
+          <section class="view" id="view-service-areas">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> DESTINATION CATALOG</p><h1>Service areas</h1><p class="subtitle">Set each area’s weekly departure times and default riders, then add one-off assignments for future dates.</p></div><button class="primary-button" id="addServiceArea"><span>＋</span> Add service area</button></div>
+            <div class="store-summary service-area-summary"><div><span class="stat-icon mint">⌖</span><strong id="serviceAreaTotal">0</strong><span>service areas</span></div><div class="rider-summary-counts"><span><strong id="activeServiceAreaTotal">0</strong> available for bookings</span><span><strong id="inactiveServiceAreaTotal">0</strong> unavailable</span></div></div>
+            <section class="area-date-assignment">
+              <div><h2>Assign a rider to a future date</h2><p>This one-off assignment overrides the weekly default for that date and applies to every parcel on the run.</p></div>
+              <form id="futureRunScheduleForm" class="future-run-schedule-form">
+                <label class="field"><span>Service date</span><input name="serviceDate" type="date" required /></label>
+                <label class="field"><span>Service area</span><select name="serviceAreaId" required></select></label>
+                <label class="field"><span>Departure time</span><input name="time" type="time" value="11:00" required /></label>
+                <label class="field"><span>Rider</span><select name="riderId" required></select></label>
+                <button class="primary-button" type="submit">Save date assignment <span>→</span></button>
+              </form>
+            </section>
+            <div class="service-area-list" id="serviceAreaList"></div>
+            <section class="area-upcoming-assignments"><div class="section-row"><div><h2>Upcoming assigned runs</h2><p>Weekly assignments are generated for the next 30 days. Date-specific assignments appear here too.</p></div></div><div class="area-upcoming-run-list" id="serviceAreaUpcomingRuns"></div></section>
+          </section>
+
+          <section class="view" id="view-riders">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> FLEET</p><h1>Rider management</h1><p class="subtitle">Keep rider contact and motorcycle details current, and control who can be assigned to new runs.</p></div><button class="primary-button" id="addRider"><span>＋</span> Add rider</button></div>
+            <div class="store-summary rider-summary"><div><span class="stat-icon mint">♙</span><strong id="riderTotal">0</strong><span>registered riders</span></div><div class="rider-summary-counts"><span><strong id="activeRiderTotal">0</strong> available</span><span><strong id="ridersOnRuns">0</strong> with active parcels</span></div></div>
+            <div class="rider-directory" id="riderDirectory"></div>
+          </section>
+
+          <section class="view" id="view-stores">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> COMPUTER VILLAGE</p><h1>Business customers</h1><p class="subtitle">The stores that send parcels through Waka Express.</p></div><button class="primary-button" id="inviteStore"><span>＋</span> Add a business customer</button></div>
+            <div class="store-summary"><div><span class="stat-icon mint">▦</span><strong id="storeTotal">0</strong><span>active business customers</span></div><div class="store-summary-note"><span class="live-dot"></span> Accepting parcel requests</div></div>
+            <div class="store-grid" id="storeGrid"></div>
+          </section>
+
+          <footer class="footer"><span>© 2026 Waka Express <i>•</i> Built for smarter last-mile delivery</span><span><span class="live-dot"></span> Payments not enabled</span></footer>
+        </div>
+      </main>
+    </div>
+
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation"></nav>
+
+    <div class="modal-backdrop hidden" id="deliveryModal" role="presentation">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · PARCEL INTAKE</p><h2 id="modalTitle">Record a customer parcel</h2><p>The business is sending the parcel; the recipient is the person receiving it.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="deliveryForm">
+          <div class="form-grid"><label class="field full"><span>Sending business · Waka Express customer</span><select name="store" required></select></label><label class="field"><span>Recipient name · person receiving it</span><input name="recipient" required placeholder="e.g. Tobi Adeyemi" /></label><label class="field"><span>Recipient phone</span><input name="phone" required inputmode="tel" placeholder="080 1234 5678" /></label><label class="field full"><span>Pickup address · sending store</span><input name="pickupAddress" required placeholder="Shop name, Computer Village, Ikeja" /></label><label class="field full"><span>Recipient’s drop-off address</span><input name="address" required placeholder="Street, landmark, area" /></label><label class="field"><span>Delivery zone</span><select name="zone" required></select></label><label class="field"><span>Service date</span><input type="date" name="serviceDate" required /></label><label class="field"><span>Departure</span><select name="time" required><option value="11:00 AM">11:00 AM</option><option value="2:00 PM">2:00 PM</option><option value="5:00 PM">5:00 PM</option></select></label><label class="field full"><span>What’s in the parcel?</span><input name="item" required placeholder="e.g. Phone case and charger" /></label><label class="field"><span>Parcel size</span><select name="size"><option value="Small">Small · fits in a bag</option><option value="Medium">Medium · shoebox size</option><option value="Large">Large · needs extra space</option></select></label><div class="fee-preview"><span>Estimated shared-run delivery fee</span><strong id="feePreview">₦1,500</strong><small>Final fee is set by the server.</small></div></div>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Add to scheduled run <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="storeModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="storeModalTitle">
+        <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · BUSINESS ACCOUNT</p><h2 id="storeModalTitle">Add a business customer</h2><p>Create the store and its first sign-in account.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="storeForm">
+          <div class="form-grid">
+            <label class="field full"><span>Business name</span><input name="name" required maxlength="120" autocomplete="organization" /></label>
+            <label class="field full"><span>Account email</span><input name="email" type="email" required autocomplete="email" /></label>
+            <label class="field full"><span>Temporary password <small>At least 12 characters</small></span><input name="password" type="password" required minlength="12" autocomplete="new-password" /></label>
+          </div>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Create account <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="serviceAreaModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="serviceAreaModalTitle">
+        <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · SERVICE AREA</p><h2 id="serviceAreaModalTitle">Add a service area</h2><p>Unavailable areas stay in existing run history but can’t be booked.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="serviceAreaForm">
+          <div class="form-grid"><label class="field full"><span>Destination area name</span><input name="name" required minlength="2" maxlength="80" autocomplete="off" placeholder="e.g. Ikorodu" /></label></div>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Save service area <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="riderModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="riderModalTitle">
+        <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · RIDER PROFILE</p><h2 id="riderModalTitle">Add a rider</h2><p>Riders added here can be selected when assigning a route.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="riderForm">
+          <div class="form-grid">
+            <label class="field full"><span>Rider’s full name</span><input name="name" required autocomplete="name" placeholder="e.g. Tunde Akin" /></label>
+            <label class="field full"><span>Mobile phone</span><input name="phone" type="tel" required inputmode="tel" autocomplete="tel" placeholder="080 1234 5678" /></label>
+            <label class="field full account-credentials"><span>Rider sign-in email</span><input name="email" type="email" required autocomplete="email" placeholder="rider@example.com" /></label>
+            <label class="field full account-credentials"><span>Temporary password <small>At least 12 characters</small></span><input name="password" type="password" required autocomplete="new-password" minlength="12" /></label>
+            <label class="field full"><span>Motorcycle registration <small>Optional</small></span><input name="bikeRegistration" autocomplete="off" placeholder="e.g. KJA 123 XY" /></label>
+          </div>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Save rider <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="app.js"></script>
+  </body>
+</html>

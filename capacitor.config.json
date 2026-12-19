@@ -1,0 +1,9 @@
+{
+  "appId": "com.wakaexpress.app",
+  "appName": "Waka Express",
+  "webDir": "www",
+  "server": {
+    "url": "http://localhost:4173",
+    "cleartext": true
+  }
+}

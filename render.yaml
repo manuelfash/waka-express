@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: waka-express
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: waka-express-db
+          property: connectionString
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_WEBHOOK_SECRET
+        sync: false
+
+databases:
+  - name: waka-express-db
+    databaseName: waka_express
+    user: waka
+    plan: free
+    region: frankfurt
