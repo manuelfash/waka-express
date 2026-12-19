@@ -3,7 +3,7 @@
   "appName": "Waka Express",
   "webDir": "www",
   "server": {
-    "url": "http://localhost:4173",
-    "cleartext": true
+    "url": "https://waka-express.onrender.com",
+    "cleartext": false
   }
 }
