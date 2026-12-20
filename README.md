@@ -28,6 +28,7 @@ To stop the local database without deleting its data, run `docker compose stop d
 
 - PostgreSQL schema and persistent business, rider, dated-run, parcel, user, and session records.
 - Admin bootstrap through `npm run db:create-admin`; there is no public admin signup.
+- On Render, set `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters), and optionally `ADMIN_NAME` before the first deploy. The container creates the initial admin only when no admin exists; remove those bootstrap variables after the first successful deploy.
 - Passwords are stored as salted scrypt hashes. Login creates a 12-hour, HttpOnly, SameSite session cookie; state-changing requests reject cross-origin origins.
 - Admins can provision business and rider accounts through `POST /api/stores` and `POST /api/riders`. These endpoints require an admin session and an initial password of at least 12 characters.
 - Admins can add, rename, and activate/deactivate service areas. Inactive areas are excluded from new quotes and bookings; existing runs retain their recorded destination.

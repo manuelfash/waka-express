@@ -12,4 +12,4 @@ COPY lib ./lib
 COPY scripts ./scripts
 
 ENV NODE_ENV=production
-CMD ["sh", "-c", "npm run db:migrate && npm start"]
+CMD ["sh", "-c", "npm run db:migrate && npm run db:create-admin && npm start"]

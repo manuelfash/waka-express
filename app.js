@@ -18,6 +18,7 @@
   let currentStatus = 'All';
   let activityStatus = 'All';
   let currentView = 'customer';
+  let mobileMoreOpen = false;
   let selectedRunId = null;
   let editingRiderId = null;
   let editingServiceAreaId = null;
@@ -796,6 +797,7 @@
   function render() { populateCustomerAccounts(); populateServiceAreaOptions(); populateRiderOptions(); syncDailyRouteOptions($('#customerBookingForm')); syncDailyRouteOptions($('#deliveryForm')); renderOverview(); renderDeliveries(); renderRoutes(); renderStores(); renderServiceAreas(); renderRiderDirectory(); renderCustomerBookings(); renderRiderApp(); }
 
   function renderMobileNav(name) {
+    const isAdmin = currentUser?.role === 'admin';
     const items = name === 'customer'
       ? [
           { label: 'Book', icon: '+', scroll: 'customerBookingForm', active: 'book' },
@@ -808,19 +810,30 @@
           { label: 'History', icon: '✓', scroll: 'riderHistory', active: 'history' },
           { label: 'Help', icon: '?', help: true, active: 'help' }
         ]
-      : [
+      : isAdmin
+      ? [
           { label: 'Home', icon: '⌂', view: 'overview', active: 'overview' },
           { label: 'Parcels', icon: '▤', view: 'deliveries', active: 'deliveries' },
           { label: 'Runs', icon: '↗', view: 'routes', active: 'routes' },
-          { label: 'Riders', icon: '♙', view: 'riders', active: 'riders' },
-          { label: 'Customers', icon: '▦', view: 'stores', active: 'stores' }
-        ];
-    const selected = name === 'customer' ? 'book' : name === 'rider' ? 'run' : name === 'service-areas' ? 'routes' : name;
+          { label: 'More', icon: '•••', more: true, active: 'more' }
+        ]
+      : [];
+    const adminMoreViews = [
+      { label: 'Rider management', view: 'riders', icon: '♙' },
+      { label: 'Customers', view: 'stores', icon: '▦' },
+      { label: 'Service areas', view: 'service-areas', icon: '⌖' }
+    ];
+    const inAdminMore = isAdmin && adminMoreViews.some(item => item.view === name);
+    const selected = name === 'customer' ? 'book' : name === 'rider' ? 'run' : inAdminMore ? 'more' : name;
     $('#mobileBottomNav').innerHTML = items.map(item => {
-      const action = item.view ? `data-mobile-view="${item.view}"` : item.scroll ? `data-mobile-scroll="${item.scroll}"` : 'data-mobile-help';
+      const action = item.more ? 'data-mobile-more' : item.view ? `data-mobile-view="${item.view}"` : item.scroll ? `data-mobile-scroll="${item.scroll}"` : 'data-mobile-help';
       const active = item.active === selected;
-      return `<button type="button" class="mobile-nav-item ${active ? 'active' : ''}" ${action} aria-current="${active ? 'page' : 'false'}"><span class="mobile-nav-icon" aria-hidden="true">${item.icon}</span><span>${item.label}</span></button>`;
+      const expanded = item.more ? `aria-expanded="${mobileMoreOpen}"` : '';
+      return `<button type="button" class="mobile-nav-item ${active ? 'active' : ''}" ${action} ${expanded} aria-current="${active ? 'page' : 'false'}"><span class="mobile-nav-icon" aria-hidden="true">${item.icon}</span><span>${item.label}</span></button>`;
     }).join('');
+    const moreMenu = $('#mobileMoreMenu');
+    moreMenu.innerHTML = isAdmin ? adminMoreViews.map(item => `<button type="button" class="mobile-more-item ${name === item.view ? 'active' : ''}" data-mobile-view="${item.view}"><span aria-hidden="true">${item.icon}</span><span>${item.label}</span><b aria-hidden="true">›</b></button>`).join('') : '';
+    moreMenu.classList.toggle('hidden', !isAdmin || !mobileMoreOpen);
   }
 
   function showView(name, scrollToTop = true) {
@@ -828,6 +841,7 @@
     const allowedViews = currentUser?.role === 'admin' ? ['overview', 'deliveries', 'routes', 'service-areas', 'riders', 'stores'] : [roleDefault];
     if (!allowedViews.includes(name)) name = roleDefault;
     currentView = name;
+    mobileMoreOpen = false;
     $$('.view').forEach(view => view.classList.toggle('active', view.id === `view-${name}`));
     $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === name));
     const title = ({ overview: 'Overview', deliveries: 'Deliveries', routes: 'Runs', 'service-areas': 'Service areas', riders: 'Riders', stores: 'Business customers', customer: 'Business portal', rider: 'Rider app' })[name] || 'Overview';
@@ -1416,6 +1430,11 @@
   $('#mobileBottomNav').addEventListener('click', event => {
     const button = event.target.closest('.mobile-nav-item');
     if (!button) return;
+    if (button.hasAttribute('data-mobile-more')) {
+      mobileMoreOpen = !mobileMoreOpen;
+      renderMobileNav(currentView);
+      return;
+    }
     if (button.dataset.mobileView) {
       showView(button.dataset.mobileView);
       return;
@@ -1430,6 +1449,16 @@
       return;
     }
     showToast('Dispatch support is ready to help. Ask your Wakatrón team lead.');
+  });
+  $('#mobileMoreMenu').addEventListener('click', event => {
+    const button = event.target.closest('[data-mobile-view]');
+    if (button) showView(button.dataset.mobileView);
+  });
+  document.addEventListener('click', event => {
+    if (mobileMoreOpen && !event.target.closest('#mobileBottomNav, #mobileMoreMenu')) {
+      mobileMoreOpen = false;
+      renderMobileNav(currentView);
+    }
   });
   $('#helpBtn').addEventListener('click', () => showToast('Dispatch support is ready to help. Ask your Wakatrón team lead.'));
   $('#notificationBtn').addEventListener('click', () => showToast('You’re all caught up on dispatch updates.'));
