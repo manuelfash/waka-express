@@ -4,7 +4,7 @@
   "private": true,
   "description": "Shared scheduled delivery dispatch desk for Wakatrón partner stores",
   "scripts": {
-    "start": "node server.js",
+    "start": "npm run db:create-admin && node server.js",
     "db:migrate": "node scripts/migrate.js",
     "db:create-admin": "node scripts/create-admin.js",
     "test": "node --test",
