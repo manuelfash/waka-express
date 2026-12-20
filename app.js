@@ -410,7 +410,7 @@
       : order.status === 'Delivered'
       ? '<span class="mobile-parcel-note completed">Delivery complete</span>'
       : '<span class="mobile-parcel-note">Payment must be verified before dispatch</span>';
-    return `<article class="mobile-parcel-card"><div class="mobile-parcel-top"><div><strong>${escapeHtml(order.id)}</strong><span>${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="mobile-parcel-business"><span class="store-mark ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong></div>    <div class="mobile-parcel-details"><div><small>DESTINATION</small><span>${escapeHtml(order.address || order.zone)}</span></div>${includeRecipient ? `<div><small>RECIPIENT</small><span>${escapeHtml(order.recipient)} · <a href="tel:${escapeHtml(phone)}">${escapeHtml(order.phone)}</a></span></div>` : ''}<div><small>ROUTE RUN</small><span>${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span></div><div><small>ASSIGNED RIDER</small><span>${escapeHtml(order.riderName || 'Not assigned')}</span></div><div><small>FEE · PAYMENT</small><span>${formatMoney(order.fee)} · ${payment}</span></div></div><div class="mobile-parcel-actions">${statusControl}</div></article>`;
+    return `<article class="mobile-parcel-card"><div class="mobile-parcel-top"><div><strong>${escapeHtml(order.id)}${order.createdVia === 'whatsapp' ? '<small class="source-pill">WhatsApp</small>' : ''}</strong><span>${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="mobile-parcel-business"><span class="store-mark ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong></div>    <div class="mobile-parcel-details"><div><small>DESTINATION</small><span>${escapeHtml(order.address || order.zone)}</span></div>${includeRecipient ? `<div><small>RECIPIENT</small><span>${escapeHtml(order.recipient)} · <a href="tel:${escapeHtml(phone)}">${escapeHtml(order.phone)}</a></span></div>` : ''}<div><small>ROUTE RUN</small><span>${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span></div><div><small>ASSIGNED RIDER</small><span>${escapeHtml(order.riderName || 'Not assigned')}</span></div><div><small>FEE · PAYMENT</small><span>${formatMoney(order.fee)} · ${payment}</span></div></div><div class="mobile-parcel-actions">${statusControl}</div></article>`;
   }
 
   function runCard(run) {
@@ -708,7 +708,7 @@
     $('#storeTotal').textContent = stores.length;
     $('#storeGrid').innerHTML = stores.map(store => {
       const parcelCount = orders.filter(order => order.storeId === store.id).length;
-      return `<article class="store-card"><div class="store-card-top"><span class="store-logo ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong><span class="store-active">Active</span></div><p>${escapeHtml(store.category || 'Electronics & gadgets')}</p><div class="store-card-bottom"><span>Parcels this week</span><strong>${parcelCount}</strong></div></article>`;
+      return `<article class="store-card"><div class="store-card-top"><span class="store-logo ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong><span class="store-active">Active</span></div><p>${escapeHtml(store.category || 'Electronics & gadgets')}</p><div class="store-card-bottom"><span>Parcels this week</span><strong>${parcelCount}</strong></div><form class="store-whatsapp-form" data-store-whatsapp-form data-store-id="${escapeHtml(store.id)}"><label class="field"><span>WhatsApp ordering number</span><input name="whatsappPhone" type="tel" inputmode="tel" autocomplete="tel" value="${escapeHtml(store.whatsappPhone || '')}" placeholder="+234 801 234 5678" /></label><button class="secondary-button" type="submit">Save number</button></form></article>`;
     }).join('');
   }
 
@@ -1327,6 +1327,25 @@
     } catch (error) {
       showToast(error.message);
     } finally {
+      button.disabled = false;
+    }
+  });
+  $('#storeGrid').addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('[data-store-whatsapp-form]')) return;
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const { store } = await apiRequest(`/api/stores/${encodeURIComponent(form.dataset.storeId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ whatsappPhone: form.elements.whatsappPhone.value })
+      });
+      stores = stores.map(item => item.id === store.id ? store : item);
+      renderStores();
+      showToast(store.whatsappPhone ? 'WhatsApp ordering number linked.' : 'WhatsApp number unlinked.');
+    } catch (error) {
+      showToast(error.message);
       button.disabled = false;
     }
   });

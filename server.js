@@ -34,6 +34,14 @@ function validPhone(value) {
   return digits.length >= 8 && digits.length <= 15;
 }
 
+function normalizeWhatsAppPhone(value) {
+  let digits = String(value || '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0') && digits.length === 11) digits = `234${digits.slice(1)}`;
+  else if (digits.length === 10) digits = `234${digits}`;
+  return digits;
+}
+
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 class HttpError extends Error {
@@ -177,6 +185,91 @@ async function syncWeeklyRunAssignments(client, startDate = dateOffset(localDate
   );
 }
 
+async function createOrderForStore(client, storeId, body, createdVia = 'app') {
+  const recipient = requiredText(body.recipient, 'Recipient name', 120);
+  const phone = requiredText(body.phone, 'Recipient phone', 32);
+  assert(validPhone(phone), 'Enter a valid recipient phone number.');
+  const address = requiredText(body.address, 'Drop-off address', 240);
+  const item = requiredText(body.item, 'Parcel description', 180);
+  const serviceDate = String(body.serviceDate || '');
+  assert(dateStringIsValid(serviceDate), 'Choose a valid service date.');
+  assert(serviceDate >= localDateISO(), 'Service date cannot be in the past.');
+  const zone = String(body.zone || '');
+  const time = String(body.time || '');
+  assert(departureMinutes(time) >= 0, 'Choose a valid departure time.');
+  if (serviceDate === localDateISO()) {
+    const now = new Date();
+    const lagosTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+    const [hour, minute] = lagosTime.split(':').map(Number);
+    assert(timeOrder(time) > hour * 60 + minute, 'This departure has already passed.');
+  }
+  const size = String(body.size || '');
+  assert(SIZES.includes(size), 'Choose a supported parcel size.');
+  const pickupMethod = body.pickupMethod === 'Self drop-off' ? 'Self drop-off' : 'Rider pickup';
+  const pickupAddress = pickupMethod === 'Self drop-off'
+    ? 'Wakatrón dispatch hub, Computer Village, Ikeja'
+    : requiredText(body.pickupAddress, 'Pickup address', 240);
+  const payer = body.payer === 'recipient' ? 'recipient' : 'business';
+  const initialStatus = pickupMethod === 'Self drop-off' ? 'Awaiting hub drop-off' : 'Awaiting pickup';
+  const runId = `${serviceDate}::${zone}::${time}`;
+  const serviceArea = await client.query(
+    'SELECT id FROM service_areas WHERE name = $1 AND active = true FOR SHARE',
+    [zone]
+  );
+  if (!serviceArea.rowCount) throw new HttpError(400, 'invalid_service_area', 'Choose an available delivery area.');
+  const timeSql = toSqlTime(time);
+  const weekday = weekdayForDate(serviceDate);
+  const weeklySchedule = await client.query(
+    `SELECT rider_id FROM service_area_run_schedules
+     WHERE service_area_id = $1 AND weekday = $2 AND departure_time = $3`,
+    [serviceArea.rows[0].id, weekday, timeSql]
+  );
+  const dateOverride = await client.query(
+    `SELECT id FROM runs
+     WHERE service_date = $1 AND zone = $2 AND departure_time = $3
+       AND rider_assignment_source = 'date'`,
+    [serviceDate, zone, timeSql]
+  );
+  if (!weeklySchedule.rowCount && !dateOverride.rowCount) {
+    throw new HttpError(400, 'departure_not_scheduled', 'No departure is scheduled for this area and date.');
+  }
+  const store = await client.query('SELECT id FROM stores WHERE id = $1 FOR SHARE', [storeId]);
+  if (!store.rowCount) throw new HttpError(400, 'invalid_store', 'Choose an existing business customer.');
+  const insertedRun = await client.query(
+    `INSERT INTO runs
+       (id, service_date, zone, departure_time, rider_id, rider_assignment_source, status, duration_minutes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (service_date, zone, departure_time) DO NOTHING
+     RETURNING id`,
+    [runId, serviceDate, zone, timeSql, weeklySchedule.rows[0]?.rider_id || null,
+      dateOverride.rowCount ? 'date' : 'weekly', weeklySchedule.rows[0]?.rider_id ? 'Assigned' : 'Open', runDurationMinutes]
+  );
+  const existingRun = insertedRun.rowCount
+    ? insertedRun
+    : await client.query('SELECT id FROM runs WHERE service_date = $1 AND zone = $2 AND departure_time = $3 FOR UPDATE', [serviceDate, zone, timeSql]);
+  const savedRunId = existingRun.rows[0].id;
+  await client.query('SELECT id FROM runs WHERE id = $1 FOR UPDATE', [savedRunId]);
+  const count = await client.query('SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1', [savedRunId]);
+  const fee = deliveryFee(size, count.rows[0].count);
+  const next = await client.query("SELECT nextval('tracking_seq') AS id");
+  const trackingId = `WE-${next.rows[0].id}`;
+  await client.query(
+    `INSERT INTO deliveries
+     (tracking_id, run_id, store_id, recipient, phone, pickup_address, pickup_method, address, item, size, fee, status, payment_status, payer, created_via)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Pending', $13, $14)`,
+    [trackingId, savedRunId, storeId, recipient, phone, pickupAddress, pickupMethod, address, item, size, fee, initialStatus, payer, createdVia]
+  );
+  const joined = await client.query(
+    `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id, r.service_date, r.zone, r.departure_time,
+            rider.name AS rider_name
+     FROM deliveries d JOIN runs r ON r.id = d.run_id
+     LEFT JOIN riders rider ON rider.id = COALESCE(r.rider_id, d.rider_id)
+     WHERE d.tracking_id = $1`,
+    [trackingId]
+  );
+  return mapOrder(joined.rows[0]);
+}
+
 async function removeEmptyWeeklyRuns(client, areaName, weekday, departureTime, startDate = localDateISO()) {
   await client.query(
     `UPDATE runs
@@ -257,6 +350,254 @@ async function readRawBody(req, limit = 64 * 1024) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+async function sendWhatsAppText(to, body) {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !phoneNumberId) throw new HttpError(503, 'whatsapp_not_configured', 'WhatsApp messaging is not configured.');
+  const version = String(process.env.WHATSAPP_GRAPH_VERSION || 'v27.0').replace(/^v?/, 'v');
+  const response = await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { preview_url: false, body } }),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new HttpError(502, 'whatsapp_send_failed', `WhatsApp returned HTTP ${response.status}.`);
+}
+
+function whatsappMessageText(message) {
+  if (message.text?.body) return String(message.text.body).trim();
+  if (message.interactive?.button_reply?.title) return String(message.interactive.button_reply.title).trim();
+  if (message.interactive?.list_reply?.title) return String(message.interactive.list_reply.title).trim();
+  return '';
+}
+
+function whatsappPhoneCandidates(waId) {
+  const normalized = normalizeWhatsAppPhone(waId);
+  const candidates = new Set([normalized]);
+  if (normalized.startsWith('234')) candidates.add(`0${normalized.slice(3)}`);
+  return [...candidates].filter(Boolean);
+}
+
+async function availableWhatsAppTimes(client, draft) {
+  const serviceArea = await client.query('SELECT id FROM service_areas WHERE lower(name) = lower($1) AND active = true', [draft.zone]);
+  if (!serviceArea.rowCount) return [];
+  const result = await client.query(
+    `SELECT departure_time FROM service_area_run_schedules
+     WHERE service_area_id = $1 AND weekday = $2
+     UNION
+     SELECT departure_time FROM runs
+     WHERE service_date = $3 AND zone = $4 AND rider_assignment_source = 'date'
+     ORDER BY departure_time`,
+    [serviceArea.rows[0].id, weekdayForDate(draft.serviceDate), draft.serviceDate, draft.zone]
+  );
+  const times = result.rows.map(row => toDisplayTime(row.departure_time));
+  if (draft.serviceDate !== localDateISO()) return times;
+  const now = new Date();
+  const lagosTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+  const [hour, minute] = lagosTime.split(':').map(Number);
+  return times.filter(time => timeOrder(time) > hour * 60 + minute);
+}
+
+async function whatsappTrackingReply(client, sender, linkedStoreId, trackingId) {
+  const candidates = whatsappPhoneCandidates(sender);
+  const result = await client.query(
+    `SELECT d.tracking_id, d.status, d.recipient, d.item, r.zone, r.service_date, r.departure_time,
+            rider.name AS rider_name, location.latitude, location.longitude, location.updated_at AS location_updated_at
+     FROM deliveries d JOIN runs r ON r.id = d.run_id
+     LEFT JOIN riders rider ON rider.id = COALESCE(r.rider_id, d.rider_id)
+     LEFT JOIN rider_locations location
+       ON location.rider_id = COALESCE(r.rider_id, d.rider_id) AND location.run_id = r.id
+     WHERE (($1::text IS NOT NULL AND d.store_id = $1)
+       OR regexp_replace(d.phone, '[^0-9]', '', 'g') = ANY($2::text[]))
+       AND ($3::text IS NULL OR d.tracking_id = upper($3))
+     ORDER BY d.created_at DESC LIMIT 6`,
+    [linkedStoreId || null, candidates, trackingId || null]
+  );
+  if (!result.rowCount) return trackingId
+    ? `I couldn't find ${trackingId} for this WhatsApp number. Check the tracking ID or message your Waka Express contact.`
+    : 'I couldn’t find a package linked to this WhatsApp number. Send the tracking ID, or contact Waka Express to link your number.';
+  if (!trackingId && result.rowCount > 1) {
+    return `I found these packages:\n${result.rows.map(row => `• ${row.tracking_id} · ${row.status} · ${row.zone}`).join('\n')}\nReply “track” followed by the ID, for example: track ${result.rows[0].tracking_id}.`;
+  }
+  const order = result.rows[0];
+  let locationLine = 'Live rider location is not available right now.';
+  if (order.latitude !== null && order.longitude !== null && order.location_updated_at) {
+    const ageMs = Date.now() - new Date(order.location_updated_at).getTime();
+    const updated = new Date(order.location_updated_at).toLocaleTimeString('en-NG', { timeZone: 'Africa/Lagos', hour: 'numeric', minute: '2-digit' });
+    const mapLink = `https://maps.google.com/?q=${encodeURIComponent(`${order.latitude},${order.longitude}`)}`;
+    locationLine = ageMs <= 120000
+      ? `Rider location (updated ${updated}): ${mapLink}`
+      : `Last rider location was updated at ${updated}: ${mapLink}`;
+  }
+  return `${order.tracking_id} · ${order.status}\nRoute: ${order.zone} · ${toDisplayTime(order.departure_time)}\n${locationLine}`;
+}
+
+async function createWhatsAppReply(client, sender, rawText) {
+  const text = String(rawText || '').trim();
+  const lower = text.toLowerCase();
+  const sessionResult = await client.query('SELECT * FROM whatsapp_sessions WHERE wa_id = $1 FOR UPDATE', [sender]);
+  const session = sessionResult.rows[0];
+  const linked = await client.query('SELECT id, name FROM stores WHERE whatsapp_phone = $1 LIMIT 1', [sender]);
+  const linkedStoreId = linked.rows[0]?.id || null;
+
+  if (/^(cancel|stop|quit)$/i.test(text)) {
+    await client.query('DELETE FROM whatsapp_sessions WHERE wa_id = $1', [sender]);
+    return 'The current Waka Express request has been cancelled. Reply “order” to book or “track” to check a package.';
+  }
+
+  if (!session && /^(hi|hello|hey|menu|start|help)$/i.test(text)) {
+    return 'Welcome to Waka Express.\nReply “order” to book a delivery, or “track” followed by your tracking ID to check a package.';
+  }
+
+  if (!session && /\b(order|book|send|delivery)\b/i.test(text)) {
+    if (!linkedStoreId) return 'This WhatsApp number is not linked to a Waka Express business account yet. Ask your Waka Express administrator to add it to your business profile.';
+    await client.query(
+      `INSERT INTO whatsapp_sessions (wa_id, store_id, step, draft)
+       VALUES ($1, $2, 'recipient', '{}'::jsonb)
+       ON CONFLICT (wa_id) DO UPDATE SET store_id = EXCLUDED.store_id, step = EXCLUDED.step, draft = '{}'::jsonb, updated_at = now()`,
+      [sender, linkedStoreId]
+    );
+    return `Booking for ${linked.rows[0].name}. What is the recipient’s full name? Reply “cancel” at any time to stop.`;
+  }
+
+  if (!session && /\b(track|tracking|where|status|package|parcel)\b/i.test(text)) {
+    const trackingId = text.match(/\bWE-\d+\b/i)?.[0] || null;
+    return whatsappTrackingReply(client, sender, linkedStoreId, trackingId);
+  }
+
+  if (!session) return 'Reply “order” to book a delivery or “track WE-2048” to check a package.';
+
+  const draft = typeof session.draft === 'string' ? JSON.parse(session.draft) : session.draft;
+  let step = session.step;
+  const update = async (nextStep, nextDraft, reply) => {
+    await client.query('UPDATE whatsapp_sessions SET step = $2, draft = $3::jsonb, updated_at = now() WHERE wa_id = $1', [sender, nextStep, JSON.stringify(nextDraft)]);
+    return reply;
+  };
+  if (step === 'recipient') {
+    draft.recipient = requiredText(text, 'Recipient name', 120);
+    return update('phone', draft, 'What is the recipient’s phone number? Include the country code if you have it.');
+  }
+  if (step === 'phone') {
+    if (!validPhone(text)) return 'Please send a valid recipient phone number.';
+    draft.phone = text;
+    return update('pickupMethod', draft, 'How should the parcel reach us? Reply 1 for rider pickup or 2 for drop-off at our hub.');
+  }
+  if (step === 'pickupMethod') {
+    const choice = lower;
+    if (/^(1|pickup|rider pickup)$/.test(choice)) {
+      draft.pickupMethod = 'Rider pickup';
+      return update('pickupAddress', draft, 'Send the pickup address and a nearby landmark.');
+    }
+    if (/^(2|hub|drop.?off|self drop.?off)$/.test(choice)) {
+      draft.pickupMethod = 'Self drop-off';
+      return update('address', draft, 'Send the recipient’s full drop-off address and a nearby landmark.');
+    }
+    return 'Reply 1 for rider pickup or 2 for hub drop-off.';
+  }
+  if (step === 'pickupAddress') {
+    draft.pickupAddress = requiredText(text, 'Pickup address', 240);
+    return update('address', draft, 'Send the recipient’s full drop-off address and a nearby landmark.');
+  }
+  if (step === 'address') {
+    draft.address = requiredText(text, 'Drop-off address', 240);
+    const areas = await client.query('SELECT name FROM service_areas WHERE active = true ORDER BY name');
+    draft.areaOptions = areas.rows.map(row => row.name);
+    return update('zone', draft, `Which delivery area is closest to the recipient?\n${draft.areaOptions.map((area, index) => `${index + 1}. ${area}`).join('\n')}`);
+  }
+  if (step === 'zone') {
+    const area = draft.areaOptions.find(name => name.toLowerCase() === lower || draft.areaOptions.indexOf(name) + 1 === Number(text));
+    if (!area) return `Please choose one of these areas: ${draft.areaOptions.join(', ')}.`;
+    draft.zone = area;
+    delete draft.areaOptions;
+    return update('serviceDate', draft, 'What date should it leave? Reply “today”, “tomorrow”, or use YYYY-MM-DD.');
+  }
+  if (step === 'serviceDate') {
+    const today = localDateISO();
+    const serviceDate = lower === 'today' ? today : lower === 'tomorrow' ? dateOffset(today, 1) : text;
+    if (!dateStringIsValid(serviceDate) || serviceDate < today) return 'Please use today, tomorrow, or a future date in YYYY-MM-DD format.';
+    draft.serviceDate = serviceDate;
+    const times = await availableWhatsAppTimes(client, draft);
+    if (!times.length) return 'There are no departures scheduled for that area and date. Send another date, or reply “cancel”.';
+    draft.timeOptions = times;
+    return update('time', draft, `Choose a departure time:\n${times.map((time, index) => `${index + 1}. ${time}`).join('\n')}`);
+  }
+  if (step === 'time') {
+    const selectedTime = draft.timeOptions.find(time => time.toLowerCase() === lower || draft.timeOptions.indexOf(time) + 1 === Number(text));
+    if (!selectedTime) return `Please choose one of these times: ${draft.timeOptions.join(', ')}.`;
+    draft.time = selectedTime;
+    delete draft.timeOptions;
+    return update('item', draft, 'What is in the parcel? Add a short description.');
+  }
+  if (step === 'item') {
+    draft.item = requiredText(text, 'Parcel description', 180);
+    return update('size', draft, 'Choose parcel size: small, medium, or large.');
+  }
+  if (step === 'size') {
+    const size = ['small', 'medium', 'large'].find(item => item === lower);
+    if (!size) return 'Please reply small, medium, or large.';
+    draft.size = size[0].toUpperCase() + size.slice(1);
+    return update('payer', draft, 'Who pays the delivery fee? Reply “business” for Paystack or “recipient” for payment on delivery.');
+  }
+  if (step === 'payer') {
+    if (!/^(business|recipient)$/.test(lower)) return 'Please reply “business” or “recipient”.';
+    draft.payer = lower;
+    const pickup = draft.pickupMethod === 'Self drop-off' ? 'Wakatrón dispatch hub' : draft.pickupAddress;
+    return update('confirm', draft, `Please confirm this delivery:\nTo: ${draft.recipient} (${draft.phone})\nFrom: ${pickup}\nDrop-off: ${draft.address}\nArea: ${draft.zone}\nDate/time: ${draft.serviceDate} · ${draft.time}\nParcel: ${draft.item} · ${draft.size}\nPayer: ${draft.payer}\nReply “yes” to create the order or “cancel” to stop.`);
+  }
+  if (step === 'confirm') {
+    if (!/^(yes|y|confirm|1)$/i.test(text)) return 'Reply “yes” to create this order, or “cancel” to stop.';
+    let order;
+    try {
+      order = await createOrderForStore(client, session.store_id, draft, 'whatsapp');
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      delete draft.time;
+      delete draft.timeOptions;
+      return update('serviceDate', draft, `${error.message}\nSend another date (today, tomorrow, or YYYY-MM-DD).`);
+    }
+    await client.query('DELETE FROM whatsapp_sessions WHERE wa_id = $1', [sender]);
+    const paymentNote = order.payer === 'recipient'
+      ? 'The recipient pays the fee on delivery.'
+      : 'Business payment is required before dispatch. Open Waka Express to pay this order.';
+    return `Order created: ${order.id}\n${order.zone} · ${order.serviceDate} · ${order.time}\nDelivery fee: ${formatMoney(order.fee)}\n${paymentNote}\nReply “track ${order.id}” for updates.`;
+  }
+  await client.query('DELETE FROM whatsapp_sessions WHERE wa_id = $1', [sender]);
+  return 'I reset that booking. Reply “order” to start again.';
+}
+
+async function processWhatsAppMessage(message) {
+  const waId = normalizeWhatsAppPhone(message.from);
+  const messageId = String(message.id || '');
+  const text = whatsappMessageText(message);
+  if (!waId || !messageId) return;
+  const client = await pool.connect();
+  let reply;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`whatsapp:${waId}`]);
+    const prior = await client.query('SELECT response_text FROM whatsapp_incoming_messages WHERE message_id = $1 FOR UPDATE', [messageId]);
+    if (prior.rowCount) {
+      reply = prior.rows[0].response_text;
+      await client.query('COMMIT');
+    } else {
+      try {
+        reply = await createWhatsAppReply(client, waId, text);
+      } catch (error) {
+        if (error instanceof HttpError && error.status < 500) reply = error.message;
+        else throw error;
+      }
+      await client.query('INSERT INTO whatsapp_incoming_messages (message_id, wa_id, response_text) VALUES ($1, $2, $3)', [messageId, waId, reply]);
+      await client.query('COMMIT');
+    }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (reply) await sendWhatsAppText(waId, reply);
 }
 
 async function paystackVerify(reference) {
@@ -342,7 +683,7 @@ function requireSameOrigin(req) {
 }
 
 function mapStore(row) {
-  return { id: row.id, name: row.name, short: row.short, category: row.category, color: row.color };
+  return { id: row.id, name: row.name, short: row.short, category: row.category, color: row.color, whatsappPhone: row.whatsapp_phone || '' };
 }
 
 function mapServiceArea(row) {
@@ -380,6 +721,7 @@ function mapOrder(row) {
     status: row.status,
     paymentStatus: row.payment_status,
     payer: row.payer,
+    createdVia: row.created_via || 'app',
     recipientPaymentCollected: Boolean(row.recipient_payment_collected),
     riderId: row.assigned_rider_id || row.rider_id,
     riderName: row.rider_name || undefined,
@@ -539,6 +881,36 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && pathname === '/api/health') {
     await pool.query('SELECT 1');
     return sendJson(res, 200, { status: 'ok', database: 'connected' });
+  }
+
+  if (method === 'GET' && pathname === '/api/whatsapp/webhook') {
+    const mode = url.searchParams.get('hub.mode');
+    const token = url.searchParams.get('hub.verify_token');
+    const challenge = url.searchParams.get('hub.challenge');
+    if (!process.env.WHATSAPP_VERIFY_TOKEN) return sendJson(res, 503, { error: { code: 'whatsapp_not_configured', message: 'WhatsApp webhook verification is not configured.' } });
+    if (mode !== 'subscribe' || !challenge || token !== process.env.WHATSAPP_VERIFY_TOKEN) {
+      return sendJson(res, 403, { error: { code: 'whatsapp_verification_failed', message: 'WhatsApp webhook verification failed.' } });
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(challenge);
+  }
+
+  if (method === 'POST' && pathname === '/api/whatsapp/webhook') {
+    const appSecret = process.env.WHATSAPP_APP_SECRET;
+    if (!appSecret) return sendJson(res, 503, { error: { code: 'whatsapp_not_configured', message: 'WhatsApp webhook signature checking is not configured.' } });
+    const raw = await readRawBody(req);
+    const signature = String(req.headers['x-hub-signature-256'] || '').replace(/^sha256=/, '');
+    const expected = crypto.createHmac('sha256', appSecret).update(raw).digest();
+    const signatureValid = /^[a-f0-9]{64}$/i.test(signature)
+      && crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+    if (!signatureValid) throw new HttpError(401, 'invalid_webhook_signature', 'WhatsApp webhook signature is invalid.');
+    let event;
+    try { event = JSON.parse(raw.toString('utf8')); }
+    catch { throw new HttpError(400, 'invalid_webhook', 'WhatsApp webhook body is invalid.'); }
+    const messages = (event.entry || []).flatMap(entry => entry.changes || [])
+      .flatMap(change => change.value?.messages || []);
+    for (const message of messages) await processWhatsAppMessage(message);
+    return sendJson(res, 200, { received: true });
   }
 
   if (method === 'POST' && pathname === '/api/payments/paystack/webhook') {
@@ -1014,8 +1386,11 @@ async function handleApi(req, res, url) {
     const name = requiredText(body.name, 'Business name', 120);
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
+    const rawWhatsAppPhone = String(body.whatsappPhone || '').trim();
+    const whatsappPhone = normalizeWhatsAppPhone(rawWhatsAppPhone);
     assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Enter a valid business account email.');
     assert(password.length >= 12, 'Temporary password must contain at least 12 characters.');
+    assert(!rawWhatsAppPhone || (whatsappPhone.length >= 10 && whatsappPhone.length <= 15), 'Enter a valid WhatsApp number with country code.');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -1023,8 +1398,8 @@ async function handleApi(req, res, url) {
       const color = ['green', 'purple', 'orange', 'blue', 'pink'][Math.floor(Math.random() * 5)];
       const short = initials(name).slice(0, 3) || 'BC';
       const store = await client.query(
-        'INSERT INTO stores (id, name, short, color) VALUES ($1, $2, $3, $4) RETURNING *',
-        [id, name, short, color]
+        'INSERT INTO stores (id, name, short, color, whatsapp_phone) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [id, name, short, color, whatsappPhone]
       );
       await client.query(
         'INSERT INTO users (id, email, password_hash, role, store_id, full_name) VALUES ($1, $2, $3, $4, $5, $6)',
@@ -1037,6 +1412,24 @@ async function handleApi(req, res, url) {
       throw mapDbError(error);
     } finally {
       client.release();
+    }
+  }
+
+  const storeMatch = pathname.match(/^\/api\/stores\/([^/]+)$/);
+  if (method === 'PATCH' && storeMatch) {
+    requireSameOrigin(req);
+    await requireUser(req, ['admin']);
+    const body = await readJson(req);
+    assert(body.whatsappPhone !== undefined, 'Provide a WhatsApp number, or an empty value to unlink it.');
+    const rawPhone = String(body.whatsappPhone || '').trim();
+    const whatsappPhone = normalizeWhatsAppPhone(rawPhone);
+    assert(!rawPhone || (whatsappPhone.length >= 10 && whatsappPhone.length <= 15), 'Enter a valid WhatsApp number with country code.');
+    try {
+      const result = await pool.query('UPDATE stores SET whatsapp_phone = $2 WHERE id = $1 RETURNING *', [decodeURIComponent(storeMatch[1]), whatsappPhone]);
+      if (!result.rowCount) throw new HttpError(404, 'store_not_found', 'Business customer was not found.');
+      return sendJson(res, 200, { store: mapStore(result.rows[0]) });
+    } catch (error) {
+      throw mapDbError(error);
     }
   }
 
@@ -1166,102 +1559,12 @@ async function handleApi(req, res, url) {
     const user = await requireUser(req, ['admin', 'customer']);
     const body = await readJson(req);
     const storeId = user.role === 'customer' ? user.store_id : requiredText(body.storeId, 'Business customer', 100);
-    const recipient = requiredText(body.recipient, 'Recipient name', 120);
-    const phone = requiredText(body.phone, 'Recipient phone', 32);
-    assert(validPhone(phone), 'Enter a valid recipient phone number.');
-    const address = requiredText(body.address, 'Drop-off address', 240);
-    const item = requiredText(body.item, 'Parcel description', 180);
-    const serviceDate = String(body.serviceDate || '');
-    assert(dateStringIsValid(serviceDate), 'Choose a valid service date.');
-    assert(serviceDate >= localDateISO(), 'Service date cannot be in the past.');
-    const zone = String(body.zone || '');
-    const time = String(body.time || '');
-    assert(departureMinutes(time) >= 0, 'Choose a valid departure time.');
-    if (serviceDate === localDateISO()) {
-      const now = new Date();
-      const lagosTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
-      const [hour, minute] = lagosTime.split(':').map(Number);
-      assert(timeOrder(time) > hour * 60 + minute, 'This departure has already passed.');
-    }
-    const size = String(body.size || '');
-    assert(SIZES.includes(size), 'Choose a supported parcel size.');
-    const pickupMethod = body.pickupMethod === 'Self drop-off' ? 'Self drop-off' : 'Rider pickup';
-    const pickupAddress = pickupMethod === 'Self drop-off'
-      ? 'Wakatrón dispatch hub, Computer Village, Ikeja'
-      : requiredText(body.pickupAddress, 'Pickup address', 240);
-    const payer = body.payer === 'recipient' ? 'recipient' : 'business';
-    const initialStatus = pickupMethod === 'Self drop-off' ? 'Awaiting hub drop-off' : 'Awaiting pickup';
-    const runId = `${serviceDate}::${zone}::${time}`;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const serviceArea = await client.query(
-        'SELECT id FROM service_areas WHERE name = $1 AND active = true FOR SHARE',
-        [zone]
-      );
-      if (!serviceArea.rowCount) throw new HttpError(400, 'invalid_service_area', 'Choose an available delivery area.');
-      const timeSql = toSqlTime(time);
-      const weekday = weekdayForDate(serviceDate);
-      const weeklySchedule = await client.query(
-        `SELECT rider_id FROM service_area_run_schedules
-         WHERE service_area_id = $1 AND weekday = $2 AND departure_time = $3`,
-        [serviceArea.rows[0].id, weekday, timeSql]
-      );
-      const dateOverride = await client.query(
-        `SELECT id FROM runs
-         WHERE service_date = $1 AND zone = $2 AND departure_time = $3
-           AND rider_assignment_source = 'date'`,
-        [serviceDate, zone, timeSql]
-      );
-      if (!weeklySchedule.rowCount && !dateOverride.rowCount) {
-        throw new HttpError(400, 'departure_not_scheduled', 'No departure is scheduled for this area and date.');
-      }
-      const store = await client.query('SELECT id FROM stores WHERE id = $1 FOR SHARE', [storeId]);
-      if (!store.rowCount) throw new HttpError(400, 'invalid_store', 'Choose an existing business customer.');
-      const insertedRun = await client.query(
-        `INSERT INTO runs
-           (id, service_date, zone, departure_time, rider_id, rider_assignment_source, status, duration_minutes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (service_date, zone, departure_time) DO NOTHING
-         RETURNING id`,
-        [
-          runId,
-          serviceDate,
-          zone,
-          timeSql,
-          weeklySchedule.rows[0]?.rider_id || null,
-          dateOverride.rowCount ? 'date' : 'weekly',
-          weeklySchedule.rows[0]?.rider_id ? 'Assigned' : 'Open',
-          runDurationMinutes
-        ]
-      );
-      const existingRun = insertedRun.rowCount
-        ? insertedRun
-        : await client.query('SELECT id FROM runs WHERE service_date = $1 AND zone = $2 AND departure_time = $3 FOR UPDATE', [serviceDate, zone, timeSql]);
-      const savedRunId = existingRun.rows[0].id;
-      await client.query('SELECT id FROM runs WHERE id = $1 FOR UPDATE', [savedRunId]);
-      const count = await client.query('SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1', [savedRunId]);
-      const countBefore = count.rows[0].count;
-      const fee = deliveryFee(size, countBefore);
-      const next = await client.query("SELECT nextval('tracking_seq') AS id");
-      const trackingId = `WE-${next.rows[0].id}`;
-      const saved = await client.query(
-        `INSERT INTO deliveries
-         (tracking_id, run_id, store_id, recipient, phone, pickup_address, pickup_method, address, item, size, fee, status, payment_status, payer)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'Pending', $13)
-         RETURNING *`,
-        [trackingId, savedRunId, storeId, recipient, phone, pickupAddress, pickupMethod, address, item, size, fee, initialStatus, payer]
-      );
+      const order = await createOrderForStore(client, storeId, body, 'app');
       await client.query('COMMIT');
-      const joined = await pool.query(
-        `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id, r.service_date, r.zone, r.departure_time,
-                rider.name AS rider_name
-         FROM deliveries d JOIN runs r ON r.id = d.run_id
-         LEFT JOIN riders rider ON rider.id = COALESCE(r.rider_id, d.rider_id)
-         WHERE d.tracking_id = $1`,
-        [trackingId]
-      );
-      return sendJson(res, 201, { order: mapOrder({ ...joined.rows[0], ...saved.rows[0], zone, departure_time: toSqlTime(time) }) });
+      return sendJson(res, 201, { order });
     } catch (error) {
       await client.query('ROLLBACK');
       throw mapDbError(error);

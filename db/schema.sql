@@ -4,8 +4,12 @@ CREATE TABLE IF NOT EXISTS stores (
   short TEXT NOT NULL CHECK (length(short) BETWEEN 1 AND 3),
   category TEXT NOT NULL DEFAULT 'Electronics & gadgets',
   color TEXT NOT NULL DEFAULT 'green',
+  whatsapp_phone TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS whatsapp_phone TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS stores_whatsapp_phone_unique ON stores (whatsapp_phone) WHERE whatsapp_phone <> '';
 
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY,
@@ -123,12 +127,14 @@ CREATE TABLE IF NOT EXISTS deliveries (
   status TEXT NOT NULL CHECK (status IN ('Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off', 'At dispatch hub', 'Rider assigned', 'Picked up', 'In transit', 'Delivered')),
   payment_status TEXT NOT NULL DEFAULT 'Pending' CHECK (payment_status IN ('Pending', 'Paid')),
   payer TEXT NOT NULL CHECK (payer IN ('business', 'recipient')),
+  created_via TEXT NOT NULL DEFAULT 'app',
   recipient_payment_collected BOOLEAN NOT NULL DEFAULT false,
   rider_id UUID REFERENCES riders(id) ON DELETE RESTRICT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS recipient_payment_collected BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS created_via TEXT NOT NULL DEFAULT 'app';
 
 CREATE INDEX IF NOT EXISTS deliveries_run_id_idx ON deliveries (run_id);
 CREATE INDEX IF NOT EXISTS deliveries_store_created_idx ON deliveries (store_id, created_at DESC);
@@ -153,3 +159,18 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS whatsapp_sessions (
+  wa_id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  step TEXT NOT NULL,
+  draft JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_incoming_messages (
+  message_id TEXT PRIMARY KEY,
+  wa_id TEXT NOT NULL,
+  response_text TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
