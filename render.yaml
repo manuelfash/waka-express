@@ -23,6 +23,8 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_RESET_PASSWORD
+        sync: false
       - key: ADMIN_NAME
         sync: false
       - key: WHATSAPP_PHONE_NUMBER_ID

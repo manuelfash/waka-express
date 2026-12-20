@@ -11,6 +11,20 @@ async function main() {
     await pool.query("SELECT pg_advisory_xact_lock(hashtext('waka-express-admin-bootstrap'))");
     const existing = await pool.query("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1");
     if (existing.rowCount) {
+      if (process.env.ADMIN_RESET_PASSWORD === 'true') {
+        const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+        const password = String(process.env.ADMIN_PASSWORD || '');
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Set ADMIN_EMAIL to the exact existing admin email before requesting a password reset.');
+        if (password.length < 12) throw new Error('ADMIN_PASSWORD must contain at least 12 characters in the service environment.');
+        const updated = await pool.query(
+          "UPDATE users SET password_hash = $1, active = true WHERE role = 'admin' AND lower(email) = $2 RETURNING email",
+          [await hashPassword(password), email]
+        );
+        if (!updated.rowCount) throw new Error('No existing admin matches ADMIN_EMAIL; use the email address shown for the admin account.');
+        await pool.query('COMMIT');
+        console.log(`Reset admin password for ${updated.rows[0].email}. Remove ADMIN_RESET_PASSWORD after this deploy.`);
+        return;
+      }
       await pool.query('COMMIT');
       console.log('An admin account already exists; initial admin setup is skipped.');
       return;
