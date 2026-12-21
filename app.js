@@ -1178,10 +1178,27 @@
     if (!order || order.status === 'Delivered') { showToast('This parcel has already been delivered.'); return; }
     const next = nextStatus(order.status);
     if (next === order.status) return;
+    const proof = {};
+    if (next === 'Delivered') {
+      const entry = window.prompt('Recipient PIN (no PIN? Dispatch: type the override reason. Rider: type RESEND)');
+      if (!entry || !entry.trim()) return;
+      const value = entry.trim();
+      if (value.toUpperCase() === 'RESEND') {
+        try {
+          await apiRequest(`/api/orders/${encodeURIComponent(id)}/pin`, { method: 'POST', body: '{}' });
+          showToast('PIN sent to recipient.');
+        } catch (error) {
+          showToast(error.message);
+        }
+        return;
+      }
+      if (/^\d{4}$/.test(value)) proof.pin = value;
+      else proof.overrideReason = value;
+    }
     try {
       await apiRequest(`/api/orders/${encodeURIComponent(id)}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: next, recipientPaymentCollected })
+        body: JSON.stringify({ status: next, recipientPaymentCollected, ...proof })
       });
       await refreshState(false);
       showToast(`${order.id}: ${next.toLowerCase()}`);
