@@ -5,6 +5,7 @@ const path = require('node:path');
 const { Pool } = require('pg');
 const { hashPassword, verifyPassword } = require('./lib/security');
 const { SIZES, departureMinutes, departureFromInput, deliveryFee, runSchedulesOverlap } = require('./lib/dispatch');
+const { MAX_ATTEMPTS, deliveryPin, pinMatches } = require('./lib/pin');
 const { parseLocation } = require('./lib/location');
 
 const root = __dirname;
@@ -598,6 +599,31 @@ async function processWhatsAppMessage(message) {
     client.release();
   }
   if (reply) await sendWhatsAppText(waId, reply);
+}
+
+async function sendDeliveryPin(trackingId) {
+  const { TERMII_API_KEY, TERMII_BASE_URL, TERMII_SENDER_ID, DELIVERY_PIN_SECRET } = process.env;
+  if (!TERMII_API_KEY || !TERMII_BASE_URL || !TERMII_SENDER_ID) throw new HttpError(503, 'sms_not_configured', 'SMS is not configured.');
+  const pin = deliveryPin(DELIVERY_PIN_SECRET, trackingId);
+  const claimed = await pool.query(
+    `UPDATE deliveries SET pin_sends = pin_sends + 1, pin_sent_at = now()
+     WHERE tracking_id = $1 AND status = 'In transit' AND pin_sends < 4
+       AND (pin_sent_at IS NULL OR pin_sent_at < now() - interval '60 seconds')
+     RETURNING phone`,
+    [trackingId]
+  );
+  if (!claimed.rowCount) throw new HttpError(429, 'pin_send_blocked', 'Wait 60 seconds, or the resend limit has been reached.');
+  const response = await fetch(`${TERMII_BASE_URL}/api/sms/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      api_key: TERMII_API_KEY, from: TERMII_SENDER_ID, to: normalizeWhatsAppPhone(claimed.rows[0].phone),
+      type: 'plain', channel: 'dnd',
+      sms: `Waka Express: parcel ${trackingId} is on the way. PIN ${pin}. Give it to the rider only after you receive the parcel.`
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new HttpError(502, 'sms_send_failed', 'The PIN SMS could not be sent.');
 }
 
 async function paystackVerify(reference) {
@@ -1573,6 +1599,24 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const pinMatch = /^\/api\/orders\/([^/]+)\/pin$/.exec(pathname);
+  if (method === 'POST' && pinMatch) {
+    requireSameOrigin(req);
+    const user = await requireUser(req, ['admin', 'rider']);
+    const trackingId = decodeURIComponent(pinMatch[1]);
+    if (user.role === 'rider') {
+      const owned = await pool.query(
+        `SELECT 1 FROM deliveries d JOIN runs r ON r.id = d.run_id
+         JOIN riders rider ON rider.id = COALESCE(r.rider_id, d.rider_id)
+         WHERE d.tracking_id = $1 AND rider.user_id = $2`,
+        [trackingId, user.id]
+      );
+      if (!owned.rowCount) throw new HttpError(403, 'forbidden', 'This parcel is not assigned to your rider account.');
+    }
+    await sendDeliveryPin(trackingId);
+    return sendJson(res, 200, { sent: true });
+  }
+
   const orderStatusMatch = /^\/api\/orders\/([^/]+)\/status$/.exec(pathname);
   if (method === 'PATCH' && orderStatusMatch) {
     requireSameOrigin(req);
@@ -1611,6 +1655,22 @@ async function handleApi(req, res, url) {
       if (body.recipientPaymentCollected === true && (order.payer !== 'recipient' || next !== 'Delivered')) {
         throw new HttpError(400, 'invalid_payment_collection', 'Recipient payment can only be recorded when marking a recipient-paid parcel delivered.');
       }
+      if (next === 'Delivered') {
+        const reason = String(body.overrideReason || '').trim().slice(0, 240);
+        if (user.role === 'admin' && reason) {
+          await client.query('UPDATE deliveries SET pin_override_reason = $2, pin_override_by = $3 WHERE tracking_id = $1',
+            [order.tracking_id, reason, user.id]);
+        } else {
+          if (order.pin_attempts >= MAX_ATTEMPTS) throw new HttpError(423, 'pin_locked', 'Too many wrong PINs. Call dispatch.');
+          if (!/^\d{4}$/.test(String(body.pin || ''))) throw new HttpError(400, 'pin_required', 'Enter the recipient’s 4-digit PIN.');
+          if (!pinMatches(process.env.DELIVERY_PIN_SECRET, order.tracking_id, body.pin)) {
+            await client.query('UPDATE deliveries SET pin_attempts = pin_attempts + 1 WHERE tracking_id = $1', [order.tracking_id]);
+            await client.query('COMMIT'); // keep the failed attempt
+            return sendJson(res, 400, { error: { code: 'wrong_pin', message: `Wrong PIN. ${MAX_ATTEMPTS - order.pin_attempts - 1} tries left.` } });
+          }
+          await client.query('UPDATE deliveries SET pin_verified_at = now() WHERE tracking_id = $1', [order.tracking_id]);
+        }
+      }
       const updated = await client.query(
         `UPDATE deliveries
          SET status = $2,
@@ -1629,6 +1689,9 @@ async function handleApi(req, res, url) {
         await client.query('DELETE FROM rider_locations WHERE run_id = $1', [order.parent_run_id]);
       }
       await client.query('COMMIT');
+      if (next === 'In transit') {
+        sendDeliveryPin(order.tracking_id).catch(error => console.error('PIN send failed:', error.message));
+      }
       const joined = await pool.query(
         `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id,
                 r.service_date, r.zone, r.departure_time, rider.name AS rider_name, rider.location AS rider_location

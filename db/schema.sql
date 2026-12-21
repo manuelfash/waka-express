@@ -135,6 +135,12 @@ CREATE TABLE IF NOT EXISTS deliveries (
 
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS recipient_payment_collected BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS created_via TEXT NOT NULL DEFAULT 'app';
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_attempts SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_sends SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_sent_at TIMESTAMPTZ;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_verified_at TIMESTAMPTZ;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_override_reason TEXT;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_override_by UUID REFERENCES users(id);
 
 CREATE INDEX IF NOT EXISTS deliveries_run_id_idx ON deliveries (run_id);
 CREATE INDEX IF NOT EXISTS deliveries_store_created_idx ON deliveries (store_id, created_at DESC);
