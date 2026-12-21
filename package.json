@@ -12,6 +12,7 @@
     "android:open": "cap open android"
   },
   "dependencies": {
+    "@capacitor/share": "^9.0.2",
     "git": "^0.1.5",
     "pg": "^8.16.3"
   },

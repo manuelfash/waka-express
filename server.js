@@ -835,6 +835,11 @@ async function loadState(user) {
   }
 
   const orders = deliveryRows.rows.map(mapOrder);
+  // The sending business can pass the PIN to its recipient. Riders never receive it.
+  if (user.role === 'customer' && String(process.env.DELIVERY_PIN_SECRET || '').length >= 32) {
+    orders.filter(order => order.status !== 'Delivered')
+      .forEach(order => { order.deliveryPin = deliveryPin(process.env.DELIVERY_PIN_SECRET, order.id); });
+  }
   const orderGroups = new Map();
   orders.forEach(order => {
     if (!orderGroups.has(order.runId)) orderGroups.set(order.runId, []);

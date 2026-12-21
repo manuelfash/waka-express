@@ -508,3 +508,10 @@ body.customer-mode .sidebar{background:#0A1530}
 .store-whatsapp-form .secondary-button{height:36px;white-space:nowrap}
 .source-pill{display:inline-flex;margin-left:7px;padding:3px 6px;border-radius:999px;background:#e9f4ed;color:#23653f;font-size:9px;vertical-align:middle}
 @media(max-width:520px){.store-whatsapp-form{grid-template-columns:1fr}.store-whatsapp-form .secondary-button{width:100%}}
+
+.pin-input{font-size:22px;letter-spacing:.2em;text-align:center}
+.pin-card{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px 14px;border:1px solid var(--line);border-left:3px solid #2F6BFF;border-radius:2px;background:#F3F7FF}
+.pin-card-label,.pin-card small{display:block;font-size:11px;color:var(--muted)}
+.pin-card strong{display:block;margin:2px 0;font-size:26px;letter-spacing:.3em;color:var(--ink)}
+.pin-share-button{flex:0 0 44px;height:44px;display:grid;place-items:center;border:0;border-radius:2px;background:#2F6BFF;color:#fff;cursor:pointer}
+.pin-share-button:hover{background:#1E56E8}

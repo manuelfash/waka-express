@@ -562,7 +562,7 @@
         : `${order.riderName || 'Assigned rider'} · ${order.riderLocation || 'Location unavailable'}`;
       const paymentNote = order.payer === 'recipient' ? `${order.recipientPaymentCollected ? 'Collected' : 'Pay on receipt'} · ${formatMoney(order.fee)}` : order.paymentStatus === 'Paid' ? `Paid · ${formatMoney(order.fee)}` : `Payment pending · ${formatMoney(order.fee)}`;
       const payAction = order.payer === 'business' && order.paymentStatus !== 'Paid' ? `<button class="secondary-button" type="button" data-pay-order="${escapeHtml(order.id)}">Pay now · ${formatMoney(order.fee)}</button>` : '';
-      return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div></article>`;
+      return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div>${pinShare(order)}</article>`;
     }).join('') : '<div class="route-empty">No bookings on this business account yet. Book a pickup above to get started.</div>';
   }
 
@@ -1173,28 +1173,72 @@
     }
   }
 
+  function askDeliveryProof(order) {
+    const modal = $('#pinModal');
+    const form = $('#pinForm');
+    const input = form.elements.entry;
+    const isAdmin = !$('#pinResend').dataset.rider && document.body.dataset.role === 'admin';
+    form.reset();
+    $('#pinModalText').textContent = `${order.id} for ${order.recipient}. Hand over the parcel, then ask for the 4-digit PIN.`;
+    $('#pinLabel').textContent = isAdmin ? 'PIN, or reason for override' : 'Delivery PIN';
+    input.inputMode = isAdmin ? 'text' : 'numeric';
+    modal.classList.remove('hidden');
+    input.focus();
+    return new Promise(resolve => {
+      const done = result => { modal.classList.add('hidden'); resolve(result); };
+      $$('[data-pin-cancel]').forEach(button => { button.onclick = () => done(null); });
+      $('#pinResend').onclick = async () => {
+        try {
+          await apiRequest(`/api/orders/${encodeURIComponent(order.id)}/pin`, { method: 'POST', body: '{}' });
+          showToast('PIN sent to recipient.');
+        } catch (error) {
+          showToast(error.message);
+        }
+      };
+      form.onsubmit = event => {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (/^\d{4}$/.test(value)) done({ pin: value });
+        else if (isAdmin && value) done({ overrideReason: value });
+        else showToast('Enter the 4-digit PIN.');
+      };
+    });
+  }
+
+  function pinShare(order) {
+    if (!order.deliveryPin) return '';
+    return `<div class="pin-card"><div><span class="pin-card-label">Delivery PIN</span><strong>${escapeHtml(order.deliveryPin)}</strong><small>Send this to ${escapeHtml(order.recipient)}. Never give it to the rider.</small></div><button type="button" class="pin-share-button" data-share-pin="${escapeHtml(order.id)}" aria-label="Share delivery PIN"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg></button></div>`;
+  }
+
+  async function sharePin(id) {
+    const order = orders.find(item => item.id === id);
+    if (!order?.deliveryPin) return;
+    const text = `Your Waka Express parcel ${order.id}: delivery PIN ${order.deliveryPin}. Give it to the rider only after you receive the parcel.`;
+    const nativeShare = window.Capacitor?.isPluginAvailable?.('Share') ? window.Capacitor.Plugins.Share : null;
+    try {
+      if (nativeShare) await nativeShare.share({ text });
+      else if (navigator.share) await navigator.share({ text });
+      else {
+        await navigator.clipboard.writeText(text);
+        showToast('Message copied. Paste it to the recipient.');
+      }
+    } catch (error) {
+      if (!/abort|cancel/i.test(`${error.name} ${error.message}`)) showToast('Could not open sharing.');
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-share-pin]');
+    if (button) sharePin(button.dataset.sharePin);
+  });
+
   async function updateOrder(id, recipientPaymentCollected = false) {
     const order = orders.find(item => item.id === id);
     if (!order || order.status === 'Delivered') { showToast('This parcel has already been delivered.'); return; }
     const next = nextStatus(order.status);
     if (next === order.status) return;
-    const proof = {};
-    if (next === 'Delivered') {
-      const entry = window.prompt('Recipient PIN (no PIN? Dispatch: type the override reason. Rider: type RESEND)');
-      if (!entry || !entry.trim()) return;
-      const value = entry.trim();
-      if (value.toUpperCase() === 'RESEND') {
-        try {
-          await apiRequest(`/api/orders/${encodeURIComponent(id)}/pin`, { method: 'POST', body: '{}' });
-          showToast('PIN sent to recipient.');
-        } catch (error) {
-          showToast(error.message);
-        }
-        return;
-      }
-      if (/^\d{4}$/.test(value)) proof.pin = value;
-      else proof.overrideReason = value;
-    }
+    const proof = next === 'Delivered' ? await askDeliveryProof(order) : {};
+    if (!proof) return;
     try {
       await apiRequest(`/api/orders/${encodeURIComponent(id)}/status`, {
         method: 'PATCH',

@@ -195,6 +195,15 @@
         </form>
       </section>
     </div>
+    <div class="modal-backdrop hidden" id="pinModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+        <div class="modal-head"><div><p class="eyebrow">WAKATRÓN · PROOF OF DELIVERY</p><h2 id="pinModalTitle">Enter recipient PIN</h2><p id="pinModalText"></p></div><button type="button" class="close-button" data-pin-cancel aria-label="Close">×</button></div>
+        <form id="pinForm">
+          <div class="form-grid"><label class="field full"><span id="pinLabel"></span><input name="entry" class="pin-input" required autocomplete="off" maxlength="240" /></label></div>
+          <div class="modal-actions"><button type="button" class="secondary-button" id="pinResend">Resend PIN</button><button class="primary-button" type="submit">Confirm delivery <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
     <div class="modal-backdrop hidden" id="storeModal" role="presentation">
       <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="storeModalTitle">
         <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · BUSINESS ACCOUNT</p><h2 id="storeModalTitle">Add a business customer</h2><p>Create the store and its first sign-in account.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
