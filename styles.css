@@ -697,3 +697,47 @@ body.business-mode .nav-item.active{background:#EEF3FF;color:#2F6BFF}
 @media(max-width:900px){.weekly-schedule-form{grid-template-columns:repeat(2,minmax(0,1fr))}.weekly-schedule-form .primary-button{width:100%}}
 @media(max-width:650px){.weekly-assignment-panel{padding:14px}.weekly-area-days{grid-template-columns:repeat(2,minmax(0,1fr))}.area-date-assignment>summary{grid-template-columns:1fr auto}.area-date-assignment>summary span{grid-column:1}.area-date-assignment>summary b{grid-column:2;grid-row:1}}
 @media(max-width:460px){.weekly-schedule-form,.weekly-area-days{grid-template-columns:1fr}.weekly-area-group>summary{grid-template-columns:1fr 18px}.weekly-area-group>summary span{grid-column:1}.weekly-area-group>summary b{grid-column:2;grid-row:1}.area-date-assignment>summary{padding:14px}}
+
+/* Login: bold, playful welcome */
+.auth-gate{display:grid;grid-template-columns:1.15fr 1fr;place-items:stretch;padding:0;background:#F7FAFC}
+.auth-hero{position:relative;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;background:#164481;color:#F7FAFC}
+.auth-hero-copy{position:relative;z-index:1;padding:clamp(28px,6vw,72px) clamp(24px,5vw,64px) 0}
+.auth-hero h2{margin:0;max-width:11ch;font:800 clamp(34px,5vw,58px)/1.02 var(--display);letter-spacing:-.02em}
+.auth-hero p{margin:14px 0 0;max-width:34ch;color:#B7D8F7;font-size:clamp(15px,1.6vw,18px);line-height:1.5}
+.auth-scene{display:block;width:100%;flex:1 1 0;min-height:0}
+.auth-gate .auth-card{align-self:center;justify-self:center;width:min(100%,400px);margin:24px;padding:36px 32px;background:#F7FAFC;border:0;border-radius:0;box-shadow:none}
+.auth-gate .auth-card h1{color:#102033;font:800 30px var(--display);letter-spacing:-.01em}
+.auth-gate .auth-copy{color:#4d5d73;font-size:14px}
+.auth-gate .auth-card .field input{min-height:50px;border:2px solid #B7D8F7;border-radius:10px;background:#fff;color:#102033}
+.auth-gate .auth-card .field input:focus{border-color:#164481;box-shadow:0 0 0 4px rgba(183,216,247,.6);outline:none}
+.auth-gate .auth-card .primary-button{min-height:52px;border:0;border-radius:999px;background:#F3631B;color:#102033;font:800 16px var(--display);box-shadow:0 5px 0 #b8430a;transition:transform .12s,box-shadow .12s}
+.auth-gate .auth-card .primary-button:active{transform:translateY(4px);box-shadow:0 1px 0 #b8430a}
+.auth-gate .auth-card .primary-button:focus-visible{outline:3px solid #164481;outline-offset:3px}
+.auth-gate .auth-error{color:#b3261e;font-weight:600}
+.rider{animation:rider-bob .5s ease-in-out infinite alternate}
+.wheel{transform-box:fill-box;transform-origin:center;animation:spin .5s linear infinite}
+.lane{animation:lane .7s linear infinite}
+.route{animation:route 1.6s linear infinite}
+.speed{animation:speed .5s ease-in-out infinite alternate}
+.pin{transform-box:fill-box;transform-origin:50% 100%;animation:pin-hop 1.8s ease-in-out infinite}
+.pulse{transform-box:fill-box;transform-origin:center;animation:pulse 1.8s ease-out infinite}
+.cloud-a{animation:drift 16s ease-in-out infinite alternate}
+.cloud-b{animation:drift 22s ease-in-out infinite alternate-reverse}
+@keyframes rider-bob{to{transform:translateY(-2.5px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes lane{to{stroke-dashoffset:40}}
+@keyframes route{to{stroke-dashoffset:-22}}
+@keyframes speed{from{opacity:.2;transform:translateX(6px)}to{opacity:.9;transform:translateX(-6px)}}
+@keyframes pin-hop{0%,70%,100%{transform:translateY(0)}82%{transform:translateY(-8px)}92%{transform:translateY(0)}}
+@keyframes pulse{from{transform:scale(.4);opacity:.6}to{transform:scale(1.5);opacity:0}}
+@keyframes drift{to{transform:translateX(34px)}}
+@media(max-width:820px){
+  .auth-gate{display:flex;flex-direction:column;min-height:100svh;background:#164481}
+  .auth-hero{flex:0 0 auto}
+  .auth-hero-copy{padding:28px 22px 0}
+  .auth-hero h2{font-size:32px;max-width:14ch}
+  .auth-hero p{font-size:14px}
+  .auth-scene{flex:0 0 auto;height:210px}
+  .auth-gate .auth-card{width:100%;max-width:none;margin:0;flex:1;align-self:stretch;padding:26px 22px 32px;border-radius:26px 26px 0 0;margin-top:-18px;position:relative}
+}
+@media(prefers-reduced-motion:reduce){.rider,.wheel,.lane,.route,.speed,.pin,.pulse,.cloud{animation:none}}

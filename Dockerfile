@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY server.js app.js index.html styles.css runtime-config.js ./
+COPY server.js app.js index.html styles.css theme.css runtime-config.js ./
 COPY assets ./assets
 COPY db ./db
 COPY lib ./lib

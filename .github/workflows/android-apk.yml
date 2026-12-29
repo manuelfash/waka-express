@@ -12,6 +12,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'styles.css'
+      - 'theme.css'
       - 'www/**'
       - '.github/workflows/android-apk.yml'
 
