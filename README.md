@@ -33,6 +33,9 @@ To stop the local database without deleting its data, run `docker compose stop d
 - WhatsApp Cloud API testing uses `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, and `WHATSAPP_APP_SECRET`. Configure Meta's webhook as `https://waka-express.onrender.com/api/whatsapp/webhook` and subscribe to WhatsApp message events. Only business accounts linked to a WhatsApp number can create orders; the same sender or the parcel recipient number can request tracking.
 - Passwords are stored as salted scrypt hashes. Login creates a 12-hour, HttpOnly, SameSite session cookie; state-changing requests reject cross-origin origins.
 - Admins can provision business and rider accounts through `POST /api/stores` and `POST /api/riders`. These endpoints require an admin session and an initial password of at least 12 characters.
+- Admins can reset a business or rider password with a temporary password; the account holder must choose a new password at next sign-in. One-time reset links expire after 24 hours. To email links, set `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `PUBLIC_APP_URL`; without email configuration, admins can copy and share the generated link.
+- Admins can add or remove business ride credits with a required reason. Adjustments are recorded in a ledger; bookings spend these credits before paid-plan rides. Riders remain outside the credit system.
+- Admins can review active and historical subscriptions and assign a 30-day 50, 100, or 200 ride plan to a business. Subscription records show whether the plan came from Paystack or an admin, plus the admin, reason, remaining rides, and expiry.
 - Admins can add, rename, and activate/deactivate service areas. Inactive areas are excluded from new quotes and bookings; existing runs retain their recorded destination.
 - `GET /api/state` returns role-scoped data: admins see operations data, business customers see only their store's parcels, and riders see only their assigned parcels.
 - `POST /api/orders` computes its fee on the server and creates the run and parcel in one transaction. Duplicate bookings and rider profile collisions are constrained by PostgreSQL.
@@ -60,6 +63,8 @@ Set `PAYSTACK_SECRET_KEY` on the server. Use a Paystack test secret (`sk_test_..
 ## Database administration
 
 Schema setup is idempotent and can be re-run with `npm run db:migrate`. Set `DATABASE_URL` in the same PowerShell session before running migration, creating the first admin, or starting the server. Keep database credentials and admin passwords outside source control.
+
+For reset-link email delivery, verify the sender domain in Resend before setting `RESEND_FROM_EMAIL`. `PUBLIC_APP_URL` should be the public HTTPS origin for the deployed app.
 
 ## Temporary Render deployment
 

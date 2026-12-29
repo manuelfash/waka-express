@@ -35,10 +35,14 @@
         </a>
         <div class="workspace-label">WORKSPACE</div>
         <nav class="main-nav" aria-label="Main navigation">
+          <button class="nav-item hidden" data-view="customer"><span class="nav-icon">＋</span><span>Book & track</span></button>
+          <button class="nav-item hidden" data-view="subscription"><span class="nav-icon">◷</span><span>My plan</span></button>
           <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span><span>Overview</span></button>
           <button class="nav-item" data-view="deliveries"><span class="nav-icon">▤</span><span>Deliveries</span><span class="nav-count" id="deliveryNavCount">0</span></button>
           <button class="nav-item" data-view="routes"><span class="nav-icon">↗</span><span>Runs</span></button>
           <button class="nav-item" data-view="service-areas"><span class="nav-icon">⌖</span><span>Service areas</span></button>
+          <button class="nav-item" data-view="subscription-plans"><span class="nav-icon">◷</span><span>Subscription plans</span></button>
+          <button class="nav-item" data-view="admin-subscriptions"><span class="nav-icon">▤</span><span>Subscriptions</span></button>
           <button class="nav-item" data-view="riders"><span class="nav-icon">♙</span><span>Riders</span><span class="nav-count" id="riderNavCount">0</span></button>
           <button class="nav-item" data-view="stores"><span class="nav-icon">▦</span><span>Customers</span></button>
         </nav>
@@ -73,7 +77,7 @@
                   <label class="field"><span>Departure</span><select name="time" required></select></label>
                   <label class="field"><span>Parcel description</span><input name="item" required placeholder="e.g. Phone and charger" /></label>
                   <label class="field"><span>Parcel size</span><select name="size"><option value="Small">Small · fits in a bag</option><option value="Medium">Medium · shoebox size</option><option value="Large">Large · needs extra space</option></select></label>
-                  <label class="field full"><span>Who pays the delivery fee?</span><select name="payer"><option value="business">My business pays now</option><option value="recipient">The recipient pays</option></select></label>
+                  <label class="field full"><span>How would you like to pay?</span><select name="payer"><option value="business">Pay now</option><option value="recipient">Client pays on delivery</option></select></label>
                 </div>
                 <div class="booking-payment"><div><span>Estimated shared-run delivery fee</span><strong id="customerFeePreview">₦1,500</strong><small id="payerHint">Final fee is calculated by the server.</small></div><div class="payment-method" id="paymentMethod"><span class="payment-icon">₦</span><span><strong id="paymentMethodTitle">Payment due</strong><small id="paymentMethodNote">Secure checkout by Paystack</small></span><b>›</b></div></div>
                 <button class="primary-button pay-button" type="submit" id="customerSubmitButton">Book and continue <span>→</span></button>
@@ -86,6 +90,13 @@
             </div>
             <div class="section-row customer-bookings-heading" id="customerBookingsSection"><div><h2>Your recent bookings</h2><p>Bookings created by your business account and their latest status.</p></div></div>
             <div class="customer-booking-list" id="customerBookings"></div>
+          </section>
+
+          <section class="view" id="view-subscription">
+            <div class="page-heading"><div><p class="eyebrow">BUSINESS CUSTOMER PORTAL <span class="eyebrow-dot">•</span> RIDES & BILLING</p><h1>My delivery plan</h1><p class="subtitle">Check your rides, review past plans, or choose a new monthly plan.</p></div><button type="button" class="secondary-button" data-go="customer">Book a delivery</button></div>
+            <section class="ride-plan-panel" id="ridePlanPanel" aria-label="Monthly ride plans"></section>
+            <section class="subscription-pending-section hidden" id="subscriptionPendingSection"><div class="section-row"><div><h2>Waiting for payment confirmation</h2><p>Check a Paystack payment if you returned here before your rides appeared.</p></div></div><div id="pendingSubscriptionPayments" class="subscription-history-list"></div></section>
+            <section class="subscription-history-section"><div class="section-row"><div><h2>Plan history</h2><p>Previous plan purchases on this business account.</p></div></div><div id="subscriptionHistory" class="subscription-history-list"></div></section>
           </section>
 
           <section class="view" id="view-rider">
@@ -150,19 +161,34 @@
           </section>
 
           <section class="view" id="view-service-areas">
-            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> DESTINATION CATALOG</p><h1>Service areas</h1><p class="subtitle">Set each area’s weekly departure times and default riders, then add one-off assignments for future dates.</p></div><button class="primary-button" id="addServiceArea"><span>＋</span> Add service area</button></div>
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> DESTINATION CATALOG</p><h1>Service areas</h1><p class="subtitle">Manage destinations, route prices and availability. Set rider assignments below.</p></div><button class="primary-button" id="addServiceArea"><span>＋</span> Add service area</button></div>
             <div class="store-summary service-area-summary"><div><span class="stat-icon mint">⌖</span><strong id="serviceAreaTotal">0</strong><span>service areas</span></div><div class="rider-summary-counts"><span><strong id="activeServiceAreaTotal">0</strong> available for bookings</span><span><strong id="inactiveServiceAreaTotal">0</strong> unavailable</span></div></div>
-            <section class="area-date-assignment">
-              <div><h2>Assign a rider to a future date</h2><p>This one-off assignment overrides the weekly default for that date and applies to every parcel on the run.</p></div>
-              <form id="futureRunScheduleForm" class="future-run-schedule-form">
-                <label class="field"><span>Service date</span><input name="serviceDate" type="date" required /></label>
-                <label class="field"><span>Service area</span><select name="serviceAreaId" required></select></label>
-                <label class="field"><span>Departure time</span><input name="time" type="time" value="11:00" required /></label>
-                <label class="field"><span>Rider</span><select name="riderId" required></select></label>
-                <button class="primary-button" type="submit">Save date assignment <span>→</span></button>
-              </form>
-            </section>
             <div class="service-area-list" id="serviceAreaList"></div>
+            <section class="weekly-assignment-panel">
+              <div class="weekly-assignment-heading"><div><h2>Rider coverage</h2><p>Choose a route and set who covers one departure, every departure on one weekday, or the whole weekly schedule.</p></div></div>
+              <form id="weeklyScheduleForm" class="weekly-schedule-form">
+                <label class="field"><span>Service area</span><select name="serviceAreaId" required></select></label>
+                <label class="field"><span>Coverage</span><select name="scope"><option value="departure">One departure</option><option value="day">All departures on one weekday</option><option value="week">All departures, every day</option></select></label>
+                <label class="field"><span>Weekday · Monday first</span><select name="weekday" required></select></label>
+                <label class="field"><span>Departure</span><input name="time" type="time" value="11:00" required /></label>
+                <label class="field"><span>Default rider</span><select name="riderId"></select></label>
+                <button class="primary-button" type="submit">Save weekly assignment <span>→</span></button>
+                <small class="weekly-scope-hint" id="weeklyScopeHint"></small>
+              </form>
+              <div class="weekly-assignment-list" id="weeklyScheduleList"></div>
+            </section>
+            <details class="area-date-assignment">
+              <summary><strong>One-off rider assignment</strong><span>Set a rider for one future run date</span><b aria-hidden="true">⌄</b></summary>
+              <div class="one-off-assignment-body"><p>This overrides the weekly default for that date and applies to every parcel on the run.</p>
+                <form id="futureRunScheduleForm" class="future-run-schedule-form">
+                  <label class="field"><span>Service date</span><input name="serviceDate" type="date" required /></label>
+                  <label class="field"><span>Service area</span><select name="serviceAreaId" required></select></label>
+                  <label class="field"><span>Departure time</span><input name="time" type="time" value="11:00" required /></label>
+                  <label class="field"><span>Rider</span><select name="riderId" required></select></label>
+                  <button class="primary-button" type="submit">Save one-off assignment <span>→</span></button>
+                </form>
+              </div>
+            </details>
             <section class="area-upcoming-assignments"><div class="section-row"><div><h2>Upcoming assigned runs</h2><p>Weekly assignments are generated for the next 30 days. Date-specific assignments appear here too.</p></div></div><div class="area-upcoming-run-list" id="serviceAreaUpcomingRuns"></div></section>
           </section>
 
@@ -176,6 +202,17 @@
             <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> COMPUTER VILLAGE</p><h1>Business customers</h1><p class="subtitle">The stores that send parcels through Waka Express.</p></div><button class="primary-button" id="inviteStore"><span>＋</span> Add a business customer</button></div>
             <div class="store-summary"><div><span class="stat-icon mint">▦</span><strong id="storeTotal">0</strong><span>active business customers</span></div><div class="store-summary-note"><span class="live-dot"></span> Accepting parcel requests</div></div>
             <div class="store-grid" id="storeGrid"></div>
+          </section>
+
+          <section class="view" id="view-subscription-plans">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS <span class="eyebrow-dot">•</span> BUSINESS BILLING</p><h1>Subscription plans</h1><p class="subtitle">Manage the 30-day ride packages available to business customers.</p></div></div>
+            <section class="subscription-plan-editor"><div><h2>Ride package prices</h2><p>Businesses use one ride for each booking. Changes apply to future purchases.</p></div><div id="subscriptionPlanEditor" class="subscription-plan-editor-grid"></div></section>
+          </section>
+
+          <section class="view" id="view-admin-subscriptions">
+            <div class="page-heading"><div><p class="eyebrow">WAKATRÓN OPERATIONS · BUSINESS BILLING</p><h1>Subscriptions</h1><p class="subtitle">See active and past plans, who assigned them, and how many rides remain.</p></div><button class="primary-button" id="assignSubscriptionButton"><span>＋</span> Assign a plan</button></div>
+            <div class="subscription-admin-summary" id="adminSubscriptionSummary"></div>
+            <div class="admin-subscription-list" id="adminSubscriptionList"></div>
           </section>
 
           <footer class="footer"><span>© 2026 Waka Express <i>•</i> Built for smarter last-mile delivery</span><span><span class="live-dot"></span> Dispatch ready</span></footer>
@@ -204,6 +241,44 @@
         </form>
       </section>
     </div>
+    <div class="modal-backdrop hidden" id="accountPasswordModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="accountPasswordTitle">
+        <div class="modal-head"><div><p class="eyebrow">ACCOUNT ACCESS</p><h2 id="accountPasswordTitle">Reset password</h2><p id="accountPasswordSubtitle"></p></div><button type="button" class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="accountPasswordForm">
+          <label class="field"><span>New temporary password · at least 12 characters</span><input name="password" type="password" minlength="12" required autocomplete="new-password" /></label>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Set temporary password <span>→</span></button></div>
+        </form>
+        <div class="account-reset-link"><p>Or let them choose their own password:</p><div><button type="button" class="secondary-button" id="createResetLink">Create link</button><button type="button" class="secondary-button" id="emailResetLink">Email link</button></div><label class="field hidden" id="resetLinkOutput"><span>One-time link · valid for 24 hours</span><input id="resetLinkValue" readonly /><small id="resetLinkStatus"></small><button type="button" class="text-button" id="copyResetLink">Copy link</button></label></div>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="rideCreditsModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="rideCreditsTitle">
+        <div class="modal-head"><div><p class="eyebrow">BUSINESS ACCOUNT</p><h2 id="rideCreditsTitle">Adjust ride credits</h2><p id="rideCreditsSubtitle"></p></div><button type="button" class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="rideCreditsForm">
+          <div class="form-grid"><label class="field"><span>Change in rides · use minus to remove</span><input name="amount" type="number" min="-10000" max="10000" step="1" required placeholder="e.g. 10 or -2" /></label><label class="field"><span>Reason</span><input name="reason" maxlength="180" required placeholder="e.g. Service recovery" /></label></div>
+          <p class="ride-credit-current" id="rideCreditsCurrent"></p>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Save credit change <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="assignSubscriptionModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="assignSubscriptionTitle">
+        <div class="modal-head"><div><p class="eyebrow">BUSINESS ACCOUNT</p><h2 id="assignSubscriptionTitle">Assign a subscription</h2><p>Starts a 30-day plan immediately. One plan can be active per business.</p></div><button type="button" class="close-button" data-close-modal aria-label="Close">×</button></div>
+        <form id="assignSubscriptionForm">
+          <div class="form-grid"><label class="field full"><span>Business customer</span><select name="storeId" required></select></label><label class="field full"><span>Plan</span><select name="rideCount" required><option value="50">Waka Starter · 50 rides</option><option value="100">Waka Plus · 100 rides</option><option value="200">Waka Pro · 200 rides</option></select></label><label class="field full"><span>Reason</span><input name="reason" maxlength="180" required placeholder="e.g. Welcome package or service recovery" /></label></div>
+          <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Assign 30-day plan <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="forcedPasswordModal" role="presentation">
+      <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="forcedPasswordTitle">
+        <div class="modal-head"><div><p class="eyebrow">ACCOUNT SECURITY</p><h2 id="forcedPasswordTitle">Choose a new password</h2><p>Your administrator reset your password. Change the temporary password to continue.</p></div></div>
+        <form id="forcedPasswordForm">
+          <div class="form-grid"><label class="field full"><span>Temporary password</span><input name="currentPassword" type="password" required autocomplete="current-password" /></label><label class="field full"><span>New password · at least 12 characters</span><input name="password" type="password" minlength="12" required autocomplete="new-password" /></label></div>
+          <div class="modal-actions"><button class="primary-button" type="submit">Update password <span>→</span></button></div>
+        </form>
+      </section>
+    </div>
     <div class="modal-backdrop hidden" id="storeModal" role="presentation">
       <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="storeModalTitle">
         <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · BUSINESS ACCOUNT</p><h2 id="storeModalTitle">Add a business customer</h2><p>Create the store and its first sign-in account.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
@@ -222,7 +297,7 @@
       <section class="modal rider-modal" role="dialog" aria-modal="true" aria-labelledby="serviceAreaModalTitle">
         <div class="modal-head"><div><p class="eyebrow">WAKATRÓN OPERATIONS · SERVICE AREA</p><h2 id="serviceAreaModalTitle">Add a service area</h2><p>Unavailable areas stay in existing run history but can’t be booked.</p></div><button class="close-button" data-close-modal aria-label="Close">×</button></div>
         <form id="serviceAreaForm">
-          <div class="form-grid"><label class="field full"><span>Destination area name</span><input name="name" required minlength="2" maxlength="80" autocomplete="off" placeholder="e.g. Ikorodu" /></label></div>
+          <div class="form-grid"><label class="field full"><span>Destination area name</span><input name="name" required minlength="2" maxlength="80" autocomplete="off" placeholder="e.g. Ikorodu" /></label><label class="field"><span>Small parcel base price · ₦</span><input name="feeSmall" type="number" min="1200" step="50" value="1800" required /></label><label class="field"><span>Medium parcel base price · ₦</span><input name="feeMedium" type="number" min="1200" step="50" value="2500" required /></label><label class="field"><span>Large parcel base price · ₦</span><input name="feeLarge" type="number" min="1200" step="50" value="3400" required /></label></div>
           <div class="modal-actions"><button type="button" class="secondary-button" data-close-modal>Cancel</button><button class="primary-button" type="submit">Save service area <span>→</span></button></div>
         </form>
       </section>

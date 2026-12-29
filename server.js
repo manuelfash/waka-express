@@ -15,6 +15,7 @@ const sessionHours = 12;
 const runDurationMinutes = Number(process.env.RUN_DURATION_MINUTES) || 150;
 const turnaroundMinutes = Number(process.env.RUN_TURNAROUND_MINUTES) || 30;
 const scheduleLookaheadDays = 30;
+const RIDE_PLAN_NAMES = { 50: 'Waka Starter', 100: 'Waka Plus', 200: 'Waka Pro' };
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -214,7 +215,7 @@ async function createOrderForStore(client, storeId, body, createdVia = 'app') {
   const initialStatus = pickupMethod === 'Self drop-off' ? 'Awaiting hub drop-off' : 'Awaiting pickup';
   const runId = `${serviceDate}::${zone}::${time}`;
   const serviceArea = await client.query(
-    'SELECT id FROM service_areas WHERE name = $1 AND active = true FOR SHARE',
+    'SELECT id, fee_small, fee_medium, fee_large FROM service_areas WHERE name = $1 AND active = true FOR SHARE',
     [zone]
   );
   if (!serviceArea.rowCount) throw new HttpError(400, 'invalid_service_area', 'Choose an available delivery area.');
@@ -251,7 +252,8 @@ async function createOrderForStore(client, storeId, body, createdVia = 'app') {
   const savedRunId = existingRun.rows[0].id;
   await client.query('SELECT id FROM runs WHERE id = $1 FOR UPDATE', [savedRunId]);
   const count = await client.query('SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1', [savedRunId]);
-  const fee = deliveryFee(size, count.rows[0].count);
+  const areaFees = { Small: serviceArea.rows[0].fee_small, Medium: serviceArea.rows[0].fee_medium, Large: serviceArea.rows[0].fee_large };
+  const fee = deliveryFee(size, count.rows[0].count, areaFees);
   const next = await client.query("SELECT nextval('tracking_seq') AS id");
   const trackingId = `WE-${next.rows[0].id}`;
   await client.query(
@@ -649,7 +651,7 @@ async function recordVerifiedPayment(reference, transaction) {
     [reference]
   );
   const payment = saved.rows[0];
-  if (!payment) return false;
+  if (!payment) return recordVerifiedSubscriptionPayment(reference, transaction);
   if (transaction.status !== 'success'
       || transaction.reference !== reference
       || Number(transaction.amount) !== Number(payment.amount_kobo)
@@ -679,12 +681,46 @@ async function recordVerifiedPayment(reference, transaction) {
   }
 }
 
+async function recordVerifiedSubscriptionPayment(reference, transaction) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      'SELECT * FROM subscription_payments WHERE reference = $1 FOR UPDATE', [reference]
+    );
+    const payment = result.rows[0];
+    if (!payment) { await client.query('ROLLBACK'); return false; }
+    if (transaction.status !== 'success' || transaction.reference !== reference
+        || Number(transaction.amount) !== Number(payment.amount_kobo) || transaction.currency !== 'NGN') {
+      await client.query("UPDATE subscription_payments SET status = 'failed' WHERE reference = $1 AND status <> 'success'", [reference]);
+      await client.query('COMMIT');
+      return false;
+    }
+    if (payment.status !== 'success') {
+      await client.query("UPDATE subscription_payments SET status = 'success', verified_at = now() WHERE reference = $1", [reference]);
+      await client.query(
+        `INSERT INTO store_ride_subscriptions (id, store_id, ride_count, rides_remaining, amount_paid, payment_reference, source, expires_at)
+         VALUES ($1, $2, $3, $3, $4, $5, 'purchase', now() + interval '30 days')
+         ON CONFLICT (payment_reference) DO NOTHING`,
+        [crypto.randomUUID(), payment.store_id, payment.ride_count, Number(payment.amount_kobo) / 100, reference]
+      );
+    }
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function requireUser(req, roles = []) {
   const token = cookieMap(req.headers.cookie).waka_session;
   if (!token) throw new HttpError(401, 'unauthenticated', 'Sign in to continue.');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const result = await pool.query(
-    `SELECT u.id, u.email, u.role, u.store_id, u.full_name
+    `SELECT u.id, u.email, u.role, u.store_id, u.full_name, u.password_reset_required
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active = true`,
     [tokenHash]
@@ -692,6 +728,9 @@ async function requireUser(req, roles = []) {
   const user = result.rows[0];
   if (!user) throw new HttpError(401, 'session_expired', 'Your session has expired. Sign in again.');
   if (roles.length && !roles.includes(user.role)) throw new HttpError(403, 'forbidden', 'You do not have permission to perform this action.');
+  if (user.password_reset_required && !['/api/auth/me', '/api/auth/password-change', '/api/auth/logout'].includes(new URL(req.url, 'http://localhost').pathname)) {
+    throw new HttpError(403, 'password_reset_required', 'Change your temporary password before continuing.');
+  }
   req.user = user;
   return user;
 }
@@ -709,11 +748,15 @@ function requireSameOrigin(req) {
 }
 
 function mapStore(row) {
-  return { id: row.id, name: row.name, short: row.short, category: row.category, color: row.color, whatsappPhone: row.whatsapp_phone || '' };
+  return { id: row.id, name: row.name, short: row.short, category: row.category, color: row.color, whatsappPhone: row.whatsapp_phone || '', accountEmail: row.account_email || '', rideCredits: Number(row.ride_credit_balance || 0) };
 }
 
 function mapServiceArea(row) {
-  return { id: row.id, name: row.name, active: row.active };
+  return { id: row.id, name: row.name, active: row.active, fees: { Small: row.fee_small, Medium: row.fee_medium, Large: row.fee_large } };
+}
+
+function mapRidePlan(row) {
+  return { rideCount: Number(row.ride_count), name: RIDE_PLAN_NAMES[row.ride_count], price: Number(row.price), active: Boolean(row.active) };
 }
 
 function mapRider(row) {
@@ -724,7 +767,8 @@ function mapRider(row) {
     phone: row.phone,
     bikeRegistration: row.bike_registration,
     location: row.location,
-    active: row.active
+    active: row.active,
+    accountEmail: row.account_email || ''
   };
 }
 
@@ -746,6 +790,8 @@ function mapOrder(row) {
     fee: row.fee,
     status: row.status,
     paymentStatus: row.payment_status,
+    subscriptionId: row.subscription_id || null,
+    rideCreditUsed: Boolean(row.ride_credit_used),
     payer: row.payer,
     createdVia: row.created_via || 'app',
     recipientPaymentCollected: Boolean(row.recipient_payment_collected),
@@ -781,8 +827,10 @@ async function loadState(user) {
 
   if (user.role === 'admin') {
     [storeRows, riderRows, deliveryRows, runRows] = await Promise.all([
-      pool.query('SELECT * FROM stores ORDER BY name'),
-      pool.query('SELECT * FROM riders ORDER BY name'),
+      pool.query(`SELECT store.*, account.email AS account_email, COALESCE(credits.balance, 0) AS ride_credit_balance
+                  FROM stores store LEFT JOIN users account ON account.store_id = store.id AND account.role = 'customer'
+                  LEFT JOIN store_ride_credit_accounts credits ON credits.store_id = store.id ORDER BY store.name`),
+      pool.query(`SELECT rider.*, account.email AS account_email FROM riders rider LEFT JOIN users account ON account.id = rider.user_id ORDER BY rider.name`),
       pool.query(
         `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id,
                 r.service_date, r.zone, r.departure_time, rider.name AS rider_name, rider.location AS rider_location
@@ -793,7 +841,9 @@ async function loadState(user) {
     ]);
   } else if (user.role === 'customer') {
     [storeRows, deliveryRows, runRows] = await Promise.all([
-      pool.query('SELECT * FROM stores WHERE id = $1', [user.store_id]),
+      pool.query(`SELECT store.*, account.email AS account_email, COALESCE(credits.balance, 0) AS ride_credit_balance
+                  FROM stores store LEFT JOIN users account ON account.store_id = store.id AND account.role = 'customer'
+                  LEFT JOIN store_ride_credit_accounts credits ON credits.store_id = store.id WHERE store.id = $1`, [user.store_id]),
       pool.query(
         `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id,
                 r.service_date, r.zone, r.departure_time, rider.name AS rider_name, rider.location AS rider_location
@@ -811,7 +861,7 @@ async function loadState(user) {
     riderRows = { rows: [] };
   } else {
     [riderRows, deliveryRows, runRows] = await Promise.all([
-      pool.query('SELECT * FROM riders WHERE user_id = $1', [user.id]),
+      pool.query('SELECT rider.*, account.email AS account_email FROM riders rider LEFT JOIN users account ON account.id = rider.user_id WHERE rider.user_id = $1', [user.id]),
       pool.query(
         `SELECT d.*, COALESCE(r.rider_id, d.rider_id) AS assigned_rider_id,
                 r.service_date, r.zone, r.departure_time, rider.name AS rider_name, rider.location AS rider_location
@@ -851,6 +901,41 @@ async function loadState(user) {
       ? 'SELECT * FROM service_areas ORDER BY name'
       : 'SELECT * FROM service_areas WHERE active = true ORDER BY name'
   );
+  const subscriptionPlans = await pool.query('SELECT ride_count, price, active FROM subscription_plans ORDER BY ride_count');
+  const adminSubscriptions = user.role === 'admin'
+    ? await pool.query(
+      `SELECT subscription.*, store.name AS store_name, assigner.full_name AS assigned_by_name
+       FROM store_ride_subscriptions subscription
+       JOIN stores store ON store.id = subscription.store_id
+       LEFT JOIN users assigner ON assigner.id = subscription.assigned_by
+       ORDER BY subscription.created_at DESC`
+    )
+    : { rows: [] };
+  let rideSubscription = null;
+  let subscriptionHistory = [];
+  let pendingPlanPayments = [];
+  if (user.role === 'customer') {
+    const subscriptions = await pool.query(
+      `SELECT id, ride_count, rides_remaining, amount_paid, source, expires_at, created_at
+       FROM store_ride_subscriptions
+       WHERE store_id = $1 ORDER BY created_at DESC LIMIT 8`, [user.store_id]
+    );
+    subscriptionHistory = subscriptions.rows.map(row => ({
+      id: row.id, rideCount: row.ride_count, planName: RIDE_PLAN_NAMES[row.ride_count], source: row.source,
+      ridesRemaining: row.rides_remaining, amountPaid: row.amount_paid, expiresAt: row.expires_at,
+      purchasedAt: row.created_at,
+      status: row.expires_at <= new Date() ? 'Expired' : row.rides_remaining === 0 ? 'Used up' : 'Active'
+    }));
+    rideSubscription = subscriptionHistory.find(plan => plan.status === 'Active') || null;
+    const pendingPayments = await pool.query(
+      `SELECT reference, ride_count, amount_kobo, created_at FROM subscription_payments
+       WHERE store_id = $1 AND status = 'initialized' ORDER BY created_at DESC LIMIT 8`, [user.store_id]
+    );
+    pendingPlanPayments = pendingPayments.rows.map(row => ({
+      reference: row.reference, rideCount: row.ride_count, planName: RIDE_PLAN_NAMES[row.ride_count],
+      amount: Number(row.amount_kobo) / 100, createdAt: row.created_at
+    }));
+  }
   const scheduleRows = await pool.query(
     `SELECT schedule.service_area_id, area.name AS zone, schedule.weekday, schedule.departure_time,
             schedule.rider_id, rider.name AS rider_name
@@ -870,6 +955,26 @@ async function loadState(user) {
   return {
     stores: storeRows.rows.map(mapStore),
     serviceAreas: serviceAreaRows.rows.map(mapServiceArea),
+    subscriptionPlans: subscriptionPlans.rows.map(mapRidePlan),
+    adminSubscriptions: adminSubscriptions.rows.map(row => ({
+      id: row.id,
+      storeId: row.store_id,
+      storeName: row.store_name,
+      rideCount: Number(row.ride_count),
+      planName: RIDE_PLAN_NAMES[row.ride_count],
+      ridesRemaining: Number(row.rides_remaining),
+      amountPaid: Number(row.amount_paid),
+      source: row.source,
+      assignedBy: row.assigned_by_name || null,
+      assignmentReason: row.assignment_reason || null,
+      startsAt: row.starts_at,
+      expiresAt: row.expires_at,
+      createdAt: row.created_at,
+      status: row.expires_at <= new Date() ? 'Expired' : row.rides_remaining === 0 ? 'Used up' : 'Active'
+    })),
+    rideSubscription,
+    subscriptionHistory,
+    pendingPlanPayments,
     riders: riderRows.rows.map(mapRider),
     orders,
     runs,
@@ -905,6 +1010,12 @@ function mapDbError(error) {
 }
 
 async function handleApi(req, res, url) {
+  if (req.method === 'GET' && url.pathname === '/api/maps-config') {
+    return sendJson(res, 200, {
+      googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
+      googleMapsMapId: process.env.GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'
+    });
+  }
   const pathname = url.pathname;
   const method = req.method;
   const secure = process.env.NODE_ENV === 'production';
@@ -990,6 +1101,62 @@ async function handleApi(req, res, url) {
   }
 
   const paymentInitMatch = /^\/api\/orders\/([^/]+)\/payment$/.exec(pathname);
+  if (method === 'POST' && pathname === '/api/subscriptions/payment') {
+    requireSameOrigin(req);
+    const user = await requireUser(req, ['customer']);
+    const body = await readJson(req);
+    const rideCount = Number(body.rideCount);
+    assert([50, 100, 200].includes(rideCount), 'Choose a valid ride plan.');
+    const secret = process.env.PAYSTACK_SECRET_KEY;
+    if (!secret) throw new HttpError(503, 'payments_unavailable', 'Online payment is not configured yet.');
+    const plan = await pool.query('SELECT price FROM subscription_plans WHERE ride_count = $1 AND active = true', [rideCount]);
+    if (!plan.rowCount) throw new HttpError(404, 'subscription_plan_unavailable', 'That ride plan is unavailable.');
+    const remainingPlan = await pool.query(
+      'SELECT 1 FROM store_ride_subscriptions WHERE store_id = $1 AND expires_at > now() AND rides_remaining > 0 LIMIT 1',
+      [user.store_id]
+    );
+    if (remainingPlan.rowCount) throw new HttpError(409, 'ride_plan_active', 'Use your remaining plan rides before buying another monthly plan.');
+    const reference = `waka-plan-${crypto.randomUUID()}`;
+    const amountKobo = Number(plan.rows[0].price) * 100;
+    const forwardedProtocol = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const callbackProtocol = ['http', 'https'].includes(forwardedProtocol)
+      ? forwardedProtocol
+      : secure ? 'https' : 'http';
+    const callbackUrl = new URL('/', `${callbackProtocol}://${req.headers.host}`);
+    callbackUrl.searchParams.set('subscription_reference', reference);
+    await pool.query(
+      `INSERT INTO subscription_payments (reference, store_id, ride_count, amount_kobo)
+       VALUES ($1, $2, $3, $4)`, [reference, user.store_id, rideCount, amountKobo]
+    );
+    const response = await fetch('https://api.paystack.co/transaction/initialize', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: user.email, amount: amountKobo, currency: 'NGN', reference,
+        callback_url: callbackUrl.toString(),
+        metadata: { type: 'ride_subscription', storeId: user.store_id, rideCount } }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.status !== true || !payload.data?.authorization_url) {
+      await pool.query("UPDATE subscription_payments SET status = 'failed' WHERE reference = $1", [reference]);
+      throw new HttpError(502, 'payment_initialization_failed', payload.message || 'Paystack could not start checkout.');
+    }
+    return sendJson(res, 200, { authorizationUrl: payload.data.authorization_url, reference });
+  }
+
+  if (method === 'POST' && pathname === '/api/subscriptions/verify') {
+    requireSameOrigin(req);
+    const user = await requireUser(req, ['customer']);
+    const body = await readJson(req);
+    const reference = requiredText(body.reference, 'Payment reference', 120);
+    const ownedPayment = await pool.query('SELECT 1 FROM subscription_payments WHERE reference = $1 AND store_id = $2', [reference, user.store_id]);
+    if (!ownedPayment.rowCount) throw new HttpError(404, 'subscription_payment_not_found', 'That plan payment was not found.');
+    const transaction = await paystackVerify(reference);
+    const activated = await recordVerifiedSubscriptionPayment(reference, transaction);
+    if (!activated) throw new HttpError(402, 'subscription_payment_unverified', 'We could not confirm that plan payment. Please check Paystack and try again.');
+    return sendJson(res, 200, { activated: true });
+  }
+
   if (method === 'POST' && paymentInitMatch) {
     requireSameOrigin(req);
     const user = await requireUser(req, ['customer']);
@@ -1067,8 +1234,105 @@ async function handleApi(req, res, url) {
       [tokenHash, account.id, sessionHours]
     );
     return sendJson(res, 200, {
-      user: { id: account.id, email: account.email, role: account.role, storeId: account.store_id, name: account.full_name }
+      user: { id: account.id, email: account.email, role: account.role, storeId: account.store_id, name: account.full_name, mustChangePassword: account.password_reset_required }
     }, { 'Set-Cookie': sessionCookie(token, secure) });
+  }
+
+  const accountPasswordMatch = /^\/api\/admin\/accounts\/(business|rider)\/([^/]+)\/(password|reset-link)$/.exec(pathname);
+  if (method === 'POST' && accountPasswordMatch) {
+    requireSameOrigin(req);
+    await requireUser(req, ['admin']);
+    const [, accountType, encodedId, action] = accountPasswordMatch;
+    const accountId = decodeURIComponent(encodedId);
+    const accountResult = accountType === 'business'
+      ? await pool.query("SELECT id, email, full_name FROM users WHERE store_id = $1 AND role = 'customer'", [accountId])
+      : await pool.query("SELECT account.id, account.email, account.full_name FROM users account JOIN riders rider ON rider.user_id = account.id WHERE rider.id = $1 AND account.role = 'rider'", [accountId]);
+    const account = accountResult.rows[0];
+    if (!account) throw new HttpError(404, 'account_not_found', 'Account was not found.');
+    if (action === 'password') {
+      const body = await readJson(req);
+      const password = String(body.password || '');
+      assert(password.length >= 12 && password.length <= 256, 'Temporary password must contain between 12 and 256 characters.');
+      await pool.query('UPDATE users SET password_hash = $2, password_reset_required = true WHERE id = $1', [account.id, await hashPassword(password)]);
+      await pool.query('DELETE FROM sessions WHERE user_id = $1', [account.id]);
+      await pool.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [account.id]);
+      return sendJson(res, 200, { reset: true });
+    }
+    const body = await readJson(req);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await pool.query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND consumed_at IS NULL', [account.id]);
+    await pool.query('INSERT INTO password_reset_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval \'24 hours\')', [tokenHash, account.id]);
+    await pool.query('UPDATE users SET password_reset_required = true WHERE id = $1', [account.id]);
+    await pool.query('DELETE FROM sessions WHERE user_id = $1', [account.id]);
+    const forwardedProtocol = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const protocol = ['http', 'https'].includes(forwardedProtocol) ? forwardedProtocol : secure ? 'https' : 'http';
+    const baseUrl = (process.env.PUBLIC_APP_URL || `${protocol}://${req.headers.host}`).replace(/\/$/, '');
+    const resetUrl = new URL('/reset-password.html', baseUrl);
+    resetUrl.searchParams.set('token', token);
+    let emailSent = false;
+    let emailUnavailable = false;
+    let emailFailed = false;
+    if (body.sendEmail === true) {
+      if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) emailUnavailable = true;
+      else {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: process.env.RESEND_FROM_EMAIL,
+            to: [account.email],
+            subject: 'Reset your Waka Express password',
+            text: `Hello ${account.full_name},\n\nAn administrator requested a password reset for your Waka Express account. Use this link within 24 hours:\n${resetUrl}\n\nIf you did not expect this, contact Waka Express support.`
+          }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) emailFailed = true;
+        else emailSent = true;
+      }
+    }
+    return sendJson(res, 200, { resetUrl: resetUrl.toString(), emailSent, emailUnavailable, emailFailed });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/password-reset/complete') {
+    requireSameOrigin(req);
+    const body = await readJson(req);
+    const token = String(body.token || '');
+    const password = String(body.password || '');
+    assert(/^[A-Za-z0-9_-]{40,60}$/.test(token), 'This reset link is invalid or has expired.', 'reset_link_invalid');
+    assert(password.length >= 12 && password.length <= 256, 'Password must contain between 12 and 256 characters.');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const reset = await client.query('SELECT user_id FROM password_reset_tokens WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() FOR UPDATE', [tokenHash]);
+      if (!reset.rowCount) throw new HttpError(400, 'reset_link_invalid', 'This reset link is invalid or has expired.');
+      const userId = reset.rows[0].user_id;
+      await client.query('UPDATE users SET password_hash = $2, password_reset_required = false WHERE id = $1 AND active = true', [userId, await hashPassword(password)]);
+      await client.query('UPDATE password_reset_tokens SET consumed_at = now() WHERE token_hash = $1', [tokenHash]);
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+      await client.query('COMMIT');
+      return sendJson(res, 200, { reset: true });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/password-change') {
+    requireSameOrigin(req);
+    const user = await requireUser(req);
+    const body = await readJson(req);
+    const currentPassword = String(body.currentPassword || '');
+    const password = String(body.password || '');
+    assert(password.length >= 12 && password.length <= 256, 'New password must contain between 12 and 256 characters.');
+    const current = await pool.query('SELECT password_hash FROM users WHERE id = $1', [user.id]);
+    if (!current.rowCount || !(await verifyPassword(currentPassword, current.rows[0].password_hash))) throw new HttpError(401, 'invalid_password', 'Enter the temporary password you signed in with.');
+    await pool.query('UPDATE users SET password_hash = $2, password_reset_required = false WHERE id = $1', [user.id, await hashPassword(password)]);
+    await pool.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [user.id]);
+    return sendJson(res, 200, { changed: true });
   }
 
   if (method === 'POST' && pathname === '/api/auth/logout') {
@@ -1084,7 +1348,7 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && pathname === '/api/auth/me') {
     const user = await requireUser(req);
     return sendJson(res, 200, {
-      user: { id: user.id, email: user.email, role: user.role, storeId: user.store_id, name: user.full_name }
+      user: { id: user.id, email: user.email, role: user.role, storeId: user.store_id, name: user.full_name, mustChangePassword: user.password_reset_required }
     });
   }
 
@@ -1198,7 +1462,14 @@ async function handleApi(req, res, url) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await client.query('INSERT INTO service_areas (id, name) VALUES ($1, $2) RETURNING *', [crypto.randomUUID(), name]);
+      const feeSmall = Number(body.feeSmall ?? 1800);
+      const feeMedium = Number(body.feeMedium ?? 2500);
+      const feeLarge = Number(body.feeLarge ?? 3400);
+      assert([feeSmall, feeMedium, feeLarge].every(value => Number.isInteger(value) && value >= 1200 && value <= 10000000), 'Each route price must be at least ₦1,200.');
+      const result = await client.query(
+        'INSERT INTO service_areas (id, name, fee_small, fee_medium, fee_large) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [crypto.randomUUID(), name, feeSmall, feeMedium, feeLarge]
+      );
       await client.query(
         `INSERT INTO service_area_run_schedules (service_area_id, weekday, departure_time)
          SELECT $1, day.weekday, departure.departure_time
@@ -1222,10 +1493,12 @@ async function handleApi(req, res, url) {
     await requireUser(req, ['admin']);
     const body = await readJson(req);
     const serviceAreaId = requiredText(body.serviceAreaId, 'Service area');
-    const weekday = Number(body.weekday);
-    assert(Number.isInteger(weekday) && weekday >= 0 && weekday <= 6, 'Choose a valid day of the week.');
-    const time = departureFromInput(body.time);
-    assert(time, 'Choose a valid departure time.');
+    const scope = body.scope || 'departure';
+    assert(['departure', 'day', 'week'].includes(scope), 'Choose a valid assignment scope.');
+    const weekday = scope === 'week' ? null : Number(body.weekday);
+    if (scope !== 'week') assert(Number.isInteger(weekday) && weekday >= 0 && weekday <= 6, 'Choose a valid day of the week.');
+    const time = scope === 'departure' ? departureFromInput(body.time) : null;
+    if (scope === 'departure') assert(time, 'Choose a valid departure time.');
     const riderId = body.riderId ? requiredText(body.riderId, 'Rider') : null;
     const previousWeekday = body.previousWeekday === undefined || body.previousWeekday === null ? null : Number(body.previousWeekday);
     const previousTime = body.previousTime ? departureFromInput(body.previousTime) : null;
@@ -1235,6 +1508,7 @@ async function handleApi(req, res, url) {
       await client.query('BEGIN');
       const areaResult = await client.query('SELECT id, name FROM service_areas WHERE id = $1 FOR SHARE', [serviceAreaId]);
       if (!areaResult.rowCount) throw new HttpError(404, 'service_area_not_found', 'Service area was not found.');
+      if (scope !== 'departure' && previousWeekday !== null) throw new HttpError(400, 'bulk_edit_not_supported', 'Edit one departure at a time; choose a bulk scope to assign multiple departures.');
       const oldSlotChanged = previousWeekday !== null && (previousWeekday !== weekday || previousTime !== time);
       if (oldSlotChanged) {
         const removed = await client.query(
@@ -1245,34 +1519,64 @@ async function handleApi(req, res, url) {
         if (!removed.rowCount) throw new HttpError(404, 'schedule_not_found', 'The weekly departure being edited no longer exists.');
         await removeEmptyWeeklyRuns(client, areaResult.rows[0].name, previousWeekday, toSqlTime(previousTime));
       }
+      const slotsResult = scope === 'departure'
+        ? { rows: [{ weekday, departure_time: toSqlTime(time) }] }
+        : await client.query(
+          `SELECT weekday, departure_time
+           FROM service_area_run_schedules
+           WHERE service_area_id = $1 AND ($2::text = 'week' OR weekday = $3)
+           ORDER BY weekday, departure_time
+           FOR UPDATE`,
+          [serviceAreaId, scope, weekday ?? 0]
+        );
+      if (scope !== 'departure' && !slotsResult.rows.length) {
+        throw new HttpError(404, 'schedule_not_found', scope === 'day' ? 'There are no scheduled departures on that day for this service area.' : 'There are no weekly departures configured for this service area.');
+      }
       if (riderId) {
         const riderResult = await client.query('SELECT id FROM riders WHERE id = $1 AND active = true FOR SHARE', [riderId]);
         if (!riderResult.rowCount) throw new HttpError(409, 'rider_unavailable', 'Choose an active rider.');
         const today = localDateISO();
-        const firstDate = Array.from({ length: 8 }, (_, index) => dateOffset(today, index + 1))
-          .find(date => weekdayForDate(date) === weekday);
-        const proposed = { serviceDate: firstDate, time, durationMinutes: runDurationMinutes };
-        await assertNoRecurringScheduleConflict(client, riderId, proposed, serviceAreaId);
-        for (let offset = 1; offset <= scheduleLookaheadDays + 1; offset += 1) {
-          const serviceDate = dateOffset(today, offset);
-          if (weekdayForDate(serviceDate) !== weekday) continue;
-          await assertRunHasNoConflict(client, riderId, { serviceDate, zone: areaResult.rows[0].name, time });
+        for (const slot of slotsResult.rows) {
+          const slotWeekday = Number(slot.weekday);
+          const slotTime = toDisplayTime(slot.departure_time);
+          const firstDate = Array.from({ length: 8 }, (_, index) => dateOffset(today, index + 1))
+            .find(date => weekdayForDate(date) === slotWeekday);
+          const proposed = { serviceDate: firstDate, time: slotTime, durationMinutes: runDurationMinutes };
+          await assertNoRecurringScheduleConflict(client, riderId, proposed, serviceAreaId);
+          for (let offset = 1; offset <= scheduleLookaheadDays + 1; offset += 1) {
+            const serviceDate = dateOffset(today, offset);
+            if (weekdayForDate(serviceDate) !== slotWeekday) continue;
+            await assertRunHasNoConflict(client, riderId, { serviceDate, zone: areaResult.rows[0].name, time: slotTime });
+          }
         }
       }
-      await client.query(
-        `INSERT INTO service_area_run_schedules (service_area_id, weekday, departure_time, rider_id, updated_at)
-         VALUES ($1, $2, $3, $4, now())
-         ON CONFLICT (service_area_id, weekday, departure_time) DO UPDATE
-         SET rider_id = EXCLUDED.rider_id, updated_at = now()`,
-        [serviceAreaId, weekday, toSqlTime(time), riderId]
-      );
+      if (scope === 'departure') {
+        await client.query(
+          `INSERT INTO service_area_run_schedules (service_area_id, weekday, departure_time, rider_id, updated_at)
+           VALUES ($1, $2, $3, $4, now())
+           ON CONFLICT (service_area_id, weekday, departure_time) DO UPDATE
+           SET rider_id = EXCLUDED.rider_id, updated_at = now()`,
+          [serviceAreaId, weekday, toSqlTime(time), riderId]
+        );
+      } else {
+        await client.query(
+          `UPDATE service_area_run_schedules
+           SET rider_id = $4, updated_at = now()
+           WHERE service_area_id = $1 AND ($2::text = 'week' OR weekday = $3)`,
+          [serviceAreaId, scope, weekday ?? 0, riderId]
+        );
+      }
       if (riderId) {
         await materializeScheduledRuns(client);
         await syncWeeklyRunAssignments(client);
       }
-      else await removeEmptyWeeklyRuns(client, areaResult.rows[0].name, weekday, toSqlTime(time));
+      else {
+        for (const slot of slotsResult.rows) {
+          await removeEmptyWeeklyRuns(client, areaResult.rows[0].name, Number(slot.weekday), toSqlTime(slot.departure_time));
+        }
+      }
       await client.query('COMMIT');
-      return sendJson(res, 200, { ok: true, serviceAreaId, weekday, time, riderId });
+      return sendJson(res, 200, { ok: true, serviceAreaId, scope, weekday: scope === 'week' ? null : weekday, time, riderId, updatedDepartures: slotsResult.rows.length });
     } catch (error) {
       await client.query('ROLLBACK');
       throw mapDbError(error);
@@ -1376,6 +1680,55 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const subscriptionPlanMatch = /^\/api\/subscription-plans\/(50|100|200)$/.exec(pathname);
+  if (method === 'POST' && pathname === '/api/admin/subscriptions') {
+    requireSameOrigin(req);
+    const admin = await requireUser(req, ['admin']);
+    const body = await readJson(req);
+    const storeId = requiredText(body.storeId, 'Business customer', 120);
+    const rideCount = Number(body.rideCount);
+    assert([50, 100, 200].includes(rideCount), 'Choose a valid subscription plan.');
+    const reason = requiredText(body.reason, 'Assignment reason', 180);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const store = await client.query('SELECT id FROM stores WHERE id = $1 FOR UPDATE', [storeId]);
+      if (!store.rowCount) throw new HttpError(404, 'store_not_found', 'Business customer was not found.');
+      const active = await client.query(
+        'SELECT id FROM store_ride_subscriptions WHERE store_id = $1 AND expires_at > now() AND rides_remaining > 0 FOR UPDATE',
+        [storeId]
+      );
+      if (active.rowCount) throw new HttpError(409, 'active_subscription_exists', 'This business already has an active subscription. Use ride credits for an extra balance, or wait until the current plan is used or expires.');
+      const id = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO store_ride_subscriptions
+           (id, store_id, ride_count, rides_remaining, amount_paid, payment_reference, source, assigned_by, assignment_reason, expires_at)
+         VALUES ($1, $2, $3, $3, 0, $4, 'admin', $5, $6, now() + interval '30 days')`,
+        [id, storeId, rideCount, `waka-admin-${id}`, admin.id, reason]
+      );
+      await client.query('COMMIT');
+      return sendJson(res, 201, { id, storeId, rideCount, source: 'admin' });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw mapDbError(error);
+    } finally {
+      client.release();
+    }
+  }
+
+  if (method === 'PATCH' && subscriptionPlanMatch) {
+    requireSameOrigin(req);
+    await requireUser(req, ['admin']);
+    const body = await readJson(req);
+    const price = Number(body.price);
+    assert(Number.isInteger(price) && price > 0 && price <= 100000000, 'Enter a valid plan price in naira.');
+    const result = await pool.query(
+      'UPDATE subscription_plans SET price = $2, updated_at = now() WHERE ride_count = $1 RETURNING ride_count, price, active',
+      [Number(subscriptionPlanMatch[1]), price]
+    );
+    return sendJson(res, 200, { plan: mapRidePlan(result.rows[0]) });
+  }
+
   const serviceAreaMatch = /^\/api\/service-areas\/([0-9a-f-]+)$/i.exec(pathname);
   if (method === 'PATCH' && serviceAreaMatch) {
     requireSameOrigin(req);
@@ -1395,6 +1748,12 @@ async function handleApi(req, res, url) {
     if (body.active !== undefined) {
       assert(typeof body.active === 'boolean', 'Service area availability must be true or false.');
       add('active', body.active);
+    }
+    for (const [field, column, label] of [['feeSmall', 'fee_small', 'Small parcel fee'], ['feeMedium', 'fee_medium', 'Medium parcel fee'], ['feeLarge', 'fee_large', 'Large parcel fee']]) {
+      if (body[field] === undefined) continue;
+      const amount = Number(body[field]);
+      assert(Number.isInteger(amount) && amount >= 1200 && amount <= 10000000, `${label} must be at least ₦1,200.`);
+      add(column, amount);
     }
     assert(fields.length > 0, 'Provide a service area name or availability to update.');
     fields.push('updated_at = now()');
@@ -1438,6 +1797,39 @@ async function handleApi(req, res, url) {
       );
       await client.query('COMMIT');
       return sendJson(res, 201, { store: mapStore(store.rows[0]) });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw mapDbError(error);
+    } finally {
+      client.release();
+    }
+  }
+
+  const rideCreditMatch = /^\/api\/stores\/([^/]+)\/ride-credits$/.exec(pathname);
+  if (method === 'POST' && rideCreditMatch) {
+    requireSameOrigin(req);
+    const admin = await requireUser(req, ['admin']);
+    const storeId = decodeURIComponent(rideCreditMatch[1]);
+    const body = await readJson(req);
+    const amount = Number(body.amount);
+    const reason = requiredText(body.reason, 'Reason', 180);
+    assert(Number.isInteger(amount) && amount !== 0 && Math.abs(amount) <= 10000, 'Enter a whole-number credit change between -10,000 and 10,000, excluding zero.');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const store = await client.query('SELECT id FROM stores WHERE id = $1 FOR UPDATE', [storeId]);
+      if (!store.rowCount) throw new HttpError(404, 'store_not_found', 'Business customer was not found.');
+      await client.query('INSERT INTO store_ride_credit_accounts (store_id) VALUES ($1) ON CONFLICT (store_id) DO NOTHING', [storeId]);
+      const account = await client.query('SELECT balance FROM store_ride_credit_accounts WHERE store_id = $1 FOR UPDATE', [storeId]);
+      const nextBalance = Number(account.rows[0].balance) + amount;
+      if (nextBalance < 0) throw new HttpError(409, 'insufficient_ride_credits', 'This business does not have enough ride credits to remove that amount.');
+      await client.query('UPDATE store_ride_credit_accounts SET balance = $2, updated_at = now() WHERE store_id = $1', [storeId, nextBalance]);
+      await client.query(
+        'INSERT INTO store_ride_credit_events (id, store_id, amount, reason, created_by) VALUES ($1, $2, $3, $4, $5)',
+        [crypto.randomUUID(), storeId, amount, reason, admin.id]
+      );
+      await client.query('COMMIT');
+      return sendJson(res, 200, { storeId, rideCredits: nextBalance });
     } catch (error) {
       await client.query('ROLLBACK');
       throw mapDbError(error);
@@ -1553,7 +1945,7 @@ async function handleApi(req, res, url) {
     assert(dateStringIsValid(serviceDate), 'Choose a valid service date.');
     assert(serviceDate >= localDateISO(), 'Service date cannot be in the past.');
     const zone = String(body.zone || '');
-    const serviceArea = await pool.query('SELECT id FROM service_areas WHERE name = $1 AND active = true', [zone]);
+    const serviceArea = await pool.query('SELECT id, fee_small, fee_medium, fee_large FROM service_areas WHERE name = $1 AND active = true', [zone]);
     assert(serviceArea.rowCount, 'Choose an available delivery area.');
     const time = String(body.time || '');
     assert(departureMinutes(time) >= 0, 'Choose a valid departure time.');
@@ -1580,7 +1972,7 @@ async function handleApi(req, res, url) {
       [serviceDate, zone, toSqlTime(time)]
     );
     return sendJson(res, 200, {
-      fee: deliveryFee(size, result.rows[0].count),
+      fee: deliveryFee(size, result.rows[0].count, { Small: serviceArea.rows[0].fee_small, Medium: serviceArea.rows[0].fee_medium, Large: serviceArea.rows[0].fee_large }),
       existingParcels: result.rows[0].count
     });
   }
@@ -1594,6 +1986,46 @@ async function handleApi(req, res, url) {
     try {
       await client.query('BEGIN');
       const order = await createOrderForStore(client, storeId, body, 'app');
+      if (user.role === 'customer' && body.payer === 'subscription') {
+        const creditAccount = await client.query('SELECT balance FROM store_ride_credit_accounts WHERE store_id = $1 FOR UPDATE', [user.store_id]);
+        const creditBalance = Number(creditAccount.rows[0]?.balance || 0);
+        const activePlan = creditBalance ? { rowCount: 0, rows: [] } : await client.query(
+          `SELECT id FROM store_ride_subscriptions
+           WHERE store_id = $1 AND expires_at > now() AND rides_remaining > 0
+           ORDER BY expires_at DESC LIMIT 1 FOR UPDATE`, [user.store_id]
+        );
+        if (!creditBalance && !activePlan.rowCount) throw new HttpError(409, 'ride_plan_empty', 'There are no ride credits left. Choose Pay now or let the client pay.');
+        if (creditBalance) {
+          await client.query('UPDATE store_ride_credit_accounts SET balance = balance - 1, updated_at = now() WHERE store_id = $1', [user.store_id]);
+          await client.query(
+            'INSERT INTO store_ride_credit_events (id, store_id, amount, reason, created_by) VALUES ($1, $2, -1, $3, $4)',
+            [crypto.randomUUID(), user.store_id, `Booking ${order.id}`, user.id]
+          );
+          await client.query(
+            `UPDATE deliveries d SET payer = 'business', payment_status = 'Paid', subscription_id = NULL, ride_credit_used = true,
+               status = CASE WHEN d.status IN ('Scheduled', 'Awaiting pickup')
+                                  AND EXISTS (SELECT 1 FROM runs r WHERE r.id = d.run_id AND r.rider_id IS NOT NULL)
+                             THEN 'Rider assigned' ELSE d.status END
+             WHERE d.tracking_id = $1`, [order.id]
+          );
+          order.payer = 'business';
+          order.paymentStatus = 'Paid';
+          order.rideCreditUsed = true;
+        } else {
+          const planId = activePlan.rows[0].id;
+          await client.query('UPDATE store_ride_subscriptions SET rides_remaining = rides_remaining - 1 WHERE id = $1', [planId]);
+          await client.query(
+            `UPDATE deliveries d SET payer = 'business', payment_status = 'Paid', subscription_id = $2,
+               status = CASE WHEN d.status IN ('Scheduled', 'Awaiting pickup')
+                                  AND EXISTS (SELECT 1 FROM runs r WHERE r.id = d.run_id AND r.rider_id IS NOT NULL)
+                             THEN 'Rider assigned' ELSE d.status END
+             WHERE d.tracking_id = $1`, [order.id, planId]
+          );
+          order.payer = 'business';
+          order.paymentStatus = 'Paid';
+          order.subscriptionId = planId;
+        }
+      }
       await client.query('COMMIT');
       return sendJson(res, 201, { order });
     } catch (error) {

@@ -19,12 +19,42 @@ CREATE TABLE IF NOT EXISTS users (
   store_id TEXT REFERENCES stores(id) ON DELETE RESTRICT,
   full_name TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT true,
+  password_reset_required BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK ((role = 'customer' AND store_id IS NOT NULL) OR role <> 'customer')
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users (lower(email));
 CREATE INDEX IF NOT EXISTS users_store_id_idx ON users (store_id);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_required BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS store_ride_credit_accounts (
+  store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE CASCADE,
+  balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS store_ride_credit_events (
+  id UUID PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  amount INTEGER NOT NULL CHECK (amount <> 0),
+  reason TEXT NOT NULL,
+  created_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS store_ride_credit_events_store_idx ON store_ride_credit_events (store_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS riders (
   id UUID PRIMARY KEY,
@@ -46,6 +76,54 @@ CREATE TABLE IF NOT EXISTS service_areas (
   active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE service_areas ADD COLUMN IF NOT EXISTS fee_small INTEGER NOT NULL DEFAULT 1800 CHECK (fee_small >= 0);
+ALTER TABLE service_areas ADD COLUMN IF NOT EXISTS fee_medium INTEGER NOT NULL DEFAULT 2500 CHECK (fee_medium >= 0);
+ALTER TABLE service_areas ADD COLUMN IF NOT EXISTS fee_large INTEGER NOT NULL DEFAULT 3400 CHECK (fee_large >= 0);
+
+CREATE TABLE IF NOT EXISTS subscription_plans (
+  ride_count INTEGER PRIMARY KEY CHECK (ride_count IN (50, 100, 200)),
+  price INTEGER NOT NULL CHECK (price >= 0),
+  active BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO subscription_plans (ride_count, price) VALUES (50, 120000), (100, 220000), (200, 300000)
+ON CONFLICT (ride_count) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS store_ride_subscriptions (
+  id UUID PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  ride_count INTEGER NOT NULL CHECK (ride_count IN (50, 100, 200)),
+  rides_remaining INTEGER NOT NULL CHECK (rides_remaining BETWEEN 0 AND ride_count),
+  amount_paid INTEGER NOT NULL CHECK (amount_paid >= 0),
+  payment_reference TEXT NOT NULL UNIQUE,
+  source TEXT NOT NULL DEFAULT 'purchase' CHECK (source IN ('purchase', 'admin')),
+  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  assignment_reason TEXT,
+  starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE store_ride_subscriptions ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'purchase';
+ALTER TABLE store_ride_subscriptions ADD COLUMN IF NOT EXISTS assigned_by UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE store_ride_subscriptions ADD COLUMN IF NOT EXISTS assignment_reason TEXT;
+ALTER TABLE store_ride_subscriptions DROP CONSTRAINT IF EXISTS store_ride_subscriptions_source_check;
+ALTER TABLE store_ride_subscriptions ADD CONSTRAINT store_ride_subscriptions_source_check CHECK (source IN ('purchase', 'admin'));
+
+CREATE INDEX IF NOT EXISTS store_ride_subscriptions_current_idx
+  ON store_ride_subscriptions (store_id, expires_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  reference TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  ride_count INTEGER NOT NULL CHECK (ride_count IN (50, 100, 200)),
+  amount_kobo INTEGER NOT NULL CHECK (amount_kobo > 0),
+  status TEXT NOT NULL DEFAULT 'initialized' CHECK (status IN ('initialized', 'success', 'failed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  verified_at TIMESTAMPTZ
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS service_areas_name_unique ON service_areas (lower(name));
@@ -141,10 +219,12 @@ ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_sent_at TIMESTAMPTZ;
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_verified_at TIMESTAMPTZ;
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_override_reason TEXT;
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS pin_override_by UUID REFERENCES users(id);
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS subscription_id UUID REFERENCES store_ride_subscriptions(id);
 
 CREATE INDEX IF NOT EXISTS deliveries_run_id_idx ON deliveries (run_id);
 CREATE INDEX IF NOT EXISTS deliveries_store_created_idx ON deliveries (store_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS deliveries_rider_status_idx ON deliveries (rider_id, status);
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS ride_credit_used BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS payment_transactions (
   reference TEXT PRIMARY KEY,

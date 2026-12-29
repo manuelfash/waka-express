@@ -14,6 +14,12 @@
   let runs = [];
   let riders = [];
   let dispatchConfig = { runDurationMinutes: 150, turnaroundMinutes: 30 };
+  let subscriptionPlans = [];
+  let rideSubscription = null;
+  let rideCredits = 0;
+  let subscriptionHistory = [];
+  let pendingPlanPayments = [];
+  let adminSubscriptions = [];
   let currentUser = null;
   let currentStatus = 'All';
   let activityStatus = 'All';
@@ -21,12 +27,17 @@
   let mobileMoreOpen = false;
   let selectedRunId = null;
   let editingRiderId = null;
+  let accountPasswordTarget = null;
+  let rideCreditsTarget = null;
   let editingServiceAreaId = null;
   let toastTimer;
   const feeQuoteRequests = { delivery: 0, customer: 0 };
   let riderMap = null;
   let riderMapHasCentered = false;
   const riderMapMarkers = new Map();
+  let riderMapInitialization;
+  let googleMapEnabled = false;
+  let googleMarkerLibrary;
   let locationPollTimer = null;
   let sharingRunId = null;
   let locationSendPending = false;
@@ -219,9 +230,38 @@
     }
   }
 
-  function initializeRiderMap() {
-    const status = $('#riderMapStatus');
+  async function initializeRiderMap() {
     if (riderMap) return riderMap;
+    if (!riderMapInitialization) {
+      riderMapInitialization = createRiderMap().finally(() => { riderMapInitialization = null; });
+    }
+    return riderMapInitialization;
+  }
+
+  async function createRiderMap() {
+    const status = $('#riderMapStatus');
+    try {
+      const config = await apiRequest('/api/maps-config');
+      if (config.googleMapsApiKey) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          window.wakaGoogleMapsReady = resolve;
+          script.src = 'https://maps.googleapis.com/maps/api/js?' + new URLSearchParams({
+            key: config.googleMapsApiKey, libraries: 'marker', loading: 'async', callback: 'wakaGoogleMapsReady'
+          });
+          script.onerror = () => { script.remove(); reject(new Error('Google Maps could not load.')); };
+          document.head.appendChild(script);
+        });
+        googleMarkerLibrary = await google.maps.importLibrary('marker');
+        riderMap = new google.maps.Map($('#riderLiveMap'), {
+          center: { lat: 6.5244, lng: 3.3792 }, zoom: 11, mapId: config.googleMapsMapId
+        });
+        googleMapEnabled = true;
+        return riderMap;
+      }
+    } catch (error) {
+      console.warn('Google Maps unavailable; using OpenStreetMap.', error);
+    }
     if (!window.L) {
       status.textContent = 'The map library could not be loaded. Check your internet connection and reload.';
       return null;
@@ -236,7 +276,7 @@
 
   async function refreshRiderLocations() {
     if (currentUser?.role !== 'admin' || currentView !== 'overview' || document.visibilityState !== 'visible') return;
-    const map = initializeRiderMap();
+    const map = await initializeRiderMap();
     if (!map) return;
     const status = $('#riderMapStatus');
     try {
@@ -244,7 +284,8 @@
       const currentIds = new Set(locations.map(location => location.riderId));
       for (const [riderId, marker] of riderMapMarkers) {
         if (!currentIds.has(riderId)) {
-          marker.remove();
+          if (googleMapEnabled) marker.map = null;
+          else marker.remove();
           riderMapMarkers.delete(riderId);
         }
       }
@@ -254,7 +295,25 @@
         const accuracy = location.accuracyMeters === null ? '' : `<br>Accuracy ±${Math.round(location.accuracyMeters)} m`;
         const popup = `<strong>${escapeHtml(location.riderName)}</strong><br>${escapeHtml(location.zone)} · ${escapeHtml(location.departureTime)}<br>Updated ${escapeHtml(updated)}${accuracy}`;
         const marker = riderMapMarkers.get(location.riderId);
-        if (marker) {
+        if (googleMapEnabled) {
+          const latLng = { lat: position[0], lng: position[1] };
+          if (marker) {
+            marker.position = latLng;
+            marker.title = location.riderName;
+            marker.wakaPopup = popup;
+          } else {
+            const googleMarker = new googleMarkerLibrary.AdvancedMarkerElement({
+              map, position: latLng, title: location.riderName
+            });
+            googleMarker.wakaPopup = popup;
+            const info = new google.maps.InfoWindow();
+            googleMarker.addListener('click', () => {
+              info.setContent(googleMarker.wakaPopup);
+              info.open({ map, anchor: googleMarker });
+            });
+            riderMapMarkers.set(location.riderId, googleMarker);
+          }
+        } else if (marker) {
           marker.setLatLng(position).setPopupContent(popup);
         } else {
           riderMapMarkers.set(location.riderId, window.L.marker(position).addTo(map).bindPopup(popup));
@@ -265,7 +324,17 @@
         status.textContent = 'No riders are currently sharing during an active run.';
       } else {
         status.textContent = `${locations.length} active ${locations.length === 1 ? 'rider' : 'riders'} · updates every 10 seconds while the rider app is open.`;
-        if (!riderMapHasCentered && riderMapMarkers.size === 1) {
+        if (!riderMapHasCentered && googleMapEnabled) {
+          if (locations.length === 1) {
+            map.setCenter({ lat: locations[0].latitude, lng: locations[0].longitude });
+            map.setZoom(14);
+          } else {
+            const bounds = new google.maps.LatLngBounds();
+            locations.forEach(location => bounds.extend({ lat: location.latitude, lng: location.longitude }));
+            map.fitBounds(bounds, 50);
+          }
+          riderMapHasCentered = true;
+        } else if (!riderMapHasCentered && riderMapMarkers.size === 1) {
           map.setView([locations[0].latitude, locations[0].longitude], 14);
           riderMapHasCentered = true;
         } else if (!riderMapHasCentered) {
@@ -310,6 +379,7 @@
     $('#authGate').classList.remove('hidden');
     $('#appShell').classList.add('hidden');
     currentUser = null;
+    document.body.classList.remove('business-mode');
     stores = [];
     serviceAreas = [];
     serviceAreaSchedules = [];
@@ -321,6 +391,7 @@
 
   function applyUser(user) {
     currentUser = user;
+    document.body.classList.toggle('business-mode', user.role === 'customer');
     $('#authGate').classList.add('hidden');
     $('#appShell').classList.remove('hidden');
     $('#sidebarUserName').textContent = user.name;
@@ -328,7 +399,9 @@
     $('#topAvatar').textContent = initials(user.name).slice(0, 1) || 'W';
     const admin = user.role === 'admin';
     $$('[data-view]').forEach(item => {
-      item.classList.toggle('hidden', !admin && item.dataset.view !== user.role);
+      const customerView = ['customer', 'subscription'].includes(item.dataset.view);
+      const allowed = item.dataset.view === user.role || (user.role === 'customer' && item.dataset.view === 'subscription');
+      item.classList.toggle('hidden', admin ? customerView : !allowed);
     });
     $$('.admin-only').forEach(item => item.classList.toggle('hidden', !admin));
   }
@@ -344,6 +417,12 @@
       orders = state.orders || [];
       runs = state.runs || [];
       dispatchConfig = state.dispatchConfig || dispatchConfig;
+      subscriptionPlans = state.subscriptionPlans || [];
+      rideSubscription = state.rideSubscription || null;
+      rideCredits = Number(stores.find(store => store.id === currentUser?.storeId)?.rideCredits || 0);
+      subscriptionHistory = state.subscriptionHistory || [];
+      pendingPlanPayments = state.pendingPlanPayments || [];
+      adminSubscriptions = state.adminSubscriptions || [];
       render();
       return true;
     } catch (error) {
@@ -481,7 +560,7 @@
       const assigned = orders.filter(order => riderForOrder(order)?.id === rider.id && order.status !== 'Delivered').length;
       const phone = rider.phone ? `<a href="tel:${escapeHtml(rider.phone.replace(/[^\d+]/g, ''))}">${escapeHtml(rider.phone)}</a>` : '<span>Phone not added</span>';
       const registration = rider.bikeRegistration ? escapeHtml(rider.bikeRegistration) : 'Not recorded';
-      return `<article class="managed-rider-card"><div class="managed-rider-head"><span class="rider-avatar">${escapeHtml(rider.initials)}</span><div class="managed-rider-name"><strong>${escapeHtml(rider.name)}</strong><span class="rider-availability ${rider.active ? 'available' : 'unavailable'}">${rider.active ? 'Available' : 'Unavailable'}</span></div></div><div class="managed-rider-details"><div><small>PHONE</small>${phone}</div><div><small>BIKE REGISTRATION</small><span>${registration}</span></div></div><div class="managed-rider-footer"><span>${assigned} active ${assigned === 1 ? 'parcel' : 'parcels'}</span><div class="managed-rider-actions"><button type="button" class="secondary-button" data-edit-rider="${escapeHtml(rider.id)}">Edit</button><button type="button" class="secondary-button" data-toggle-rider="${escapeHtml(rider.id)}">${rider.active ? 'Set unavailable' : 'Set available'}</button></div></div></article>`;
+      return `<article class="managed-rider-card"><div class="managed-rider-head"><span class="rider-avatar">${escapeHtml(rider.initials)}</span><div class="managed-rider-name"><strong>${escapeHtml(rider.name)}</strong><span class="rider-availability ${rider.active ? 'available' : 'unavailable'}">${rider.active ? 'Available' : 'Unavailable'}</span><small class="account-email">${escapeHtml(rider.accountEmail || 'No sign-in email')}</small></div></div><div class="managed-rider-details"><div><small>PHONE</small>${phone}</div><div><small>BIKE REGISTRATION</small><span>${registration}</span></div></div><div class="managed-rider-footer"><span>${assigned} active ${assigned === 1 ? 'parcel' : 'parcels'}</span><div class="managed-rider-actions"><button type="button" class="secondary-button" data-edit-rider="${escapeHtml(rider.id)}">Edit</button><button type="button" class="secondary-button" data-reset-account="rider" data-reset-account-id="${escapeHtml(rider.id)}">Reset password</button><button type="button" class="secondary-button" data-toggle-rider="${escapeHtml(rider.id)}">${rider.active ? 'Set unavailable' : 'Set available'}</button></div></div></article>`;
     }).join('') : '<div class="route-empty">No riders added yet. Add a rider to make them available for route assignment.</div>';
   }
 
@@ -540,13 +619,24 @@
   }
 
   function updatePayerForm() {
-    const recipientPays = $('#customerBookingForm').elements.payer.value === 'recipient';
-    $('#paymentMethodTitle').textContent = recipientPays ? 'Recipient pays on receipt' : 'Business pays now';
-    $('#paymentMethodNote').textContent = recipientPays ? 'No upfront checkout required' : 'Secure checkout by Paystack';
-    $('#payerHint').textContent = recipientPays
-      ? 'The recipient pays the delivery fee when they receive the parcel.'
-      : 'The fee is calculated by the server; dispatch starts after Paystack confirms payment.';
-    $('#customerSubmitButton').innerHTML = recipientPays ? 'Request delivery <span>→</span>' : 'Book and pay <span>→</span>';
+    const form = $('#customerBookingForm');
+    const payerSelect = form.elements.payer;
+    const selected = payerSelect.value || 'business';
+    const planRides = Number(rideSubscription?.ridesRemaining || 0);
+    const availableRides = planRides + rideCredits;
+    const hasRides = availableRides > 0;
+    payerSelect.innerHTML = `<option value="business">Pay now</option><option value="recipient">Client pays on delivery</option>${hasRides ? `<option value="subscription">Use ride credits (${availableRides} left)</option>` : ''}`;
+    payerSelect.value = hasRides || selected !== 'subscription' ? selected : 'business';
+    if (!payerSelect.value) payerSelect.value = 'business';
+    const subscriptionPays = payerSelect.value === 'subscription';
+    const recipientPays = payerSelect.value === 'recipient';
+    $('#paymentMethodTitle').textContent = subscriptionPays ? 'Use ride credits' : recipientPays ? 'Client pays on delivery' : 'Pay now';
+    $('#paymentMethodNote').textContent = subscriptionPays ? `${availableRides} rides left · one ride used per booking` : recipientPays ? 'No upfront payment from your business' : 'Secure checkout by Paystack';
+    $('#payerHint').textContent = subscriptionPays
+      ? 'One available ride credit will cover this booking.'
+      : recipientPays ? 'The client pays the delivery fee when they receive the parcel.'
+      : 'The fee is calculated by the server. Dispatch starts after Paystack confirms payment.';
+    $('#customerSubmitButton').innerHTML = subscriptionPays ? 'Book using one ride credit <span>→</span>' : recipientPays ? 'Request delivery <span>→</span>' : 'Book and pay <span>→</span>';
   }
 
   function renderCustomerBookings() {
@@ -560,10 +650,43 @@
         : order.status === 'Awaiting pickup' || order.status === 'Scheduled'
         ? 'Rider pickup will be assigned to the selected run'
         : `${order.riderName || 'Assigned rider'} · ${order.riderLocation || 'Location unavailable'}`;
-      const paymentNote = order.payer === 'recipient' ? `${order.recipientPaymentCollected ? 'Collected' : 'Pay on receipt'} · ${formatMoney(order.fee)}` : order.paymentStatus === 'Paid' ? `Paid · ${formatMoney(order.fee)}` : `Payment pending · ${formatMoney(order.fee)}`;
+      const paymentNote = order.rideCreditUsed ? 'Admin ride credit used' : order.subscriptionId ? 'Monthly ride used' : order.payer === 'recipient' ? `${order.recipientPaymentCollected ? 'Collected' : 'Pay on receipt'} · ${formatMoney(order.fee)}` : order.paymentStatus === 'Paid' ? `Paid · ${formatMoney(order.fee)}` : `Payment pending · ${formatMoney(order.fee)}`;
       const payAction = order.payer === 'business' && order.paymentStatus !== 'Paid' ? `<button class="secondary-button" type="button" data-pay-order="${escapeHtml(order.id)}">Pay now · ${formatMoney(order.fee)}</button>` : '';
       return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div>${pinShare(order)}</article>`;
     }).join('') : '<div class="route-empty">No bookings on this business account yet. Book a pickup above to get started.</div>';
+  }
+
+  function renderRidePlanPanel() {
+    const planRides = Number(rideSubscription?.ridesRemaining || 0);
+    const totalRides = planRides + rideCredits;
+    const rideNote = [rideCredits ? `${rideCredits} admin credits` : '', planRides ? `${rideSubscription.planName} · expires ${new Date(rideSubscription.expiresAt).toLocaleDateString('en-NG')}` : ''].filter(Boolean).join(' · ')
+      || `${subscriptionHistory[0]?.status === 'Expired' ? 'Your last plan expired.' : subscriptionHistory[0]?.status === 'Used up' ? 'Your last plan is used up.' : 'No active plan yet.'} Pay per delivery or choose a plan below.`;
+    const planText = `<div class="ride-balance"><span>AVAILABLE RIDES</span><strong>${totalRides}</strong><small>${rideNote}</small></div>`;
+    $('#ridePlanPanel').innerHTML = `<div class="ride-plan-heading"><div><p class="eyebrow">BUSINESS DELIVERY PLANS</p><h2>Choose the plan that fits your shop.</h2><p>One accepted booking uses one ride. Plan rides cover that booking’s delivery fee.</p></div>${planText}</div><div class="ride-plan-cards">${subscriptionPlans.filter(plan => plan.active).map(plan => `<article class="ride-plan-card ${rideSubscription?.rideCount === plan.rideCount ? 'current' : ''}"><span class="ride-plan-count">${escapeHtml(plan.name)} · ${plan.rideCount} rides</span><strong>${formatMoney(plan.price)}</strong><small>${formatMoney(Math.round(plan.price / plan.rideCount))} per ride · valid for 30 days</small><button type="button" class="secondary-button" data-buy-ride-plan="${plan.rideCount}" ${rideSubscription ? 'disabled' : ''}>${rideSubscription ? 'Use your current rides first' : 'Choose this plan'} <span>→</span></button></article>`).join('')}</div><p class="ride-plan-footnote">No automatic renewal. When your rides run out, you can buy another plan or pay the regular delivery price at booking.</p>`;
+    $('#subscriptionHistory').innerHTML = subscriptionHistory.length ? subscriptionHistory.map(plan => `<article class="subscription-history-card"><div><strong>${escapeHtml(plan.planName)} · ${plan.rideCount} rides</strong><small>${plan.source === 'admin' ? 'Assigned by Waka Express' : 'Purchased'} ${new Date(plan.purchasedAt).toLocaleDateString('en-NG')} · expires ${new Date(plan.expiresAt).toLocaleDateString('en-NG')}</small></div><div><span class="subscription-history-status ${plan.status.toLowerCase().replace(' ', '-')}">${escapeHtml(plan.status)}</span><small>${plan.ridesRemaining} rides left · ${formatMoney(plan.amountPaid)} paid</small></div></article>`).join('') : '<div class="route-empty">No ride plans purchased yet. Choose a plan above to get started.</div>';
+    $('#subscriptionPendingSection').classList.toggle('hidden', !pendingPlanPayments.length);
+    $('#pendingSubscriptionPayments').innerHTML = pendingPlanPayments.map(payment => `<article class="subscription-history-card"><div><strong>${escapeHtml(payment.planName)} · ${payment.rideCount} rides</strong><small>Started ${new Date(payment.createdAt).toLocaleString('en-NG')} · ${formatMoney(payment.amount)}</small></div><button type="button" class="secondary-button" data-verify-plan-payment="${escapeHtml(payment.reference)}">Check payment</button></article>`).join('');
+  }
+
+  function renderSubscriptionPlanEditor() {
+    const host = $('#subscriptionPlanEditor');
+    if (!host) return;
+    host.innerHTML = subscriptionPlans.map(plan => `<form class="subscription-price-form" data-plan-rides="${plan.rideCount}"><label class="field"><span>${plan.rideCount} rides · monthly price</span><input name="price" type="number" min="1" step="1000" value="${plan.price}" required /></label><button class="secondary-button" type="submit">Save price</button><small>₦${Math.round(plan.price / plan.rideCount).toLocaleString('en-NG')} per ride</small></form>`).join('');
+  }
+
+  function renderAdminSubscriptions() {
+    const active = adminSubscriptions.filter(plan => plan.status === 'Active');
+    const adminAssigned = active.filter(plan => plan.source === 'admin').length;
+    const purchased = active.filter(plan => plan.source === 'purchase').length;
+    $('#adminSubscriptionSummary').innerHTML = `<article><strong>${active.length}</strong><span>active plans</span></article><article><strong>${adminAssigned}</strong><span>assigned by admin</span></article><article><strong>${purchased}</strong><span>purchased</span></article>`;
+    const ordered = [...adminSubscriptions].sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active') || new Date(b.createdAt) - new Date(a.createdAt));
+    $('#adminSubscriptionList').innerHTML = ordered.length ? ordered.map(plan => {
+      const source = plan.source === 'admin' ? 'Assigned by admin' : 'Purchased via Paystack';
+      const sourceDetails = plan.source === 'admin'
+        ? `${plan.assignedBy ? `By ${escapeHtml(plan.assignedBy)}` : 'Admin assignment'}${plan.assignmentReason ? ` · ${escapeHtml(plan.assignmentReason)}` : ''}`
+        : `Paid ${formatMoney(plan.amountPaid)}`;
+      return `<article class="admin-subscription-card"><div class="admin-subscription-main"><div><strong>${escapeHtml(plan.storeName)}</strong><span>${escapeHtml(plan.planName)} · ${plan.rideCount} rides</span></div><span class="subscription-history-status ${plan.status.toLowerCase().replace(' ', '-')}">${escapeHtml(plan.status)}</span></div><div class="admin-subscription-details"><span><strong>${plan.ridesRemaining}</strong> rides remaining</span><span>${escapeHtml(source)}</span><span>${sourceDetails}</span><span>Started ${escapeHtml(new Date(plan.startsAt).toLocaleDateString('en-NG'))} · expires ${escapeHtml(new Date(plan.expiresAt).toLocaleDateString('en-NG'))}</span></div></article>`;
+    }).join('') : '<div class="route-empty">No subscriptions yet. Paid plans and admin assignments will appear here.</div>';
   }
 
   function populateRiderOptions() {
@@ -602,8 +725,8 @@
       const buttonText = paymentSatisfied(order)
         ? ({ 'Rider assigned': 'Mark picked up', 'Picked up': 'Start delivery', 'In transit': order.payer === 'recipient' ? `Confirm ${formatMoney(order.fee)} received & deliver` : 'Mark delivered' })[order.status]
         : null;
-      const pickupMap = `https://www.openstreetmap.org/search?query=${encodeURIComponent(`${pickup}, Ikeja, Lagos, Nigeria`)}`;
-      const dropoffMap = `https://www.openstreetmap.org/search?query=${encodeURIComponent(`${order.address}, ${order.zone}, Lagos, Nigeria`)}`;
+      const pickupMap = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(pickup + ', Lagos, Nigeria');
+      const dropoffMap = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(order.address + ', ' + order.zone + ', Lagos, Nigeria');
       const riderAction = !paymentSatisfied(order)
         ? '<span class="rider-payment-note">Payment pending · dispatch updates are locked.</span>'
         : buttonText
@@ -708,7 +831,7 @@
     $('#storeTotal').textContent = stores.length;
     $('#storeGrid').innerHTML = stores.map(store => {
       const parcelCount = orders.filter(order => order.storeId === store.id).length;
-      return `<article class="store-card"><div class="store-card-top"><span class="store-logo ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong><span class="store-active">Active</span></div><p>${escapeHtml(store.category || 'Electronics & gadgets')}</p><div class="store-card-bottom"><span>Parcels this week</span><strong>${parcelCount}</strong></div><form class="store-whatsapp-form" data-store-whatsapp-form data-store-id="${escapeHtml(store.id)}"><label class="field"><span>WhatsApp ordering number</span><input name="whatsappPhone" type="tel" inputmode="tel" autocomplete="tel" value="${escapeHtml(store.whatsappPhone || '')}" placeholder="+234 801 234 5678" /></label><button class="secondary-button" type="submit">Save number</button></form></article>`;
+      return `<article class="store-card"><div class="store-card-top"><span class="store-logo ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}<small class="account-email">${escapeHtml(store.accountEmail || 'No sign-in email')}</small></strong><span class="store-active">Active</span></div><p>${escapeHtml(store.category || 'Electronics & gadgets')}</p><div class="store-card-bottom"><span>Parcels this week</span><strong>${parcelCount}</strong></div><span class="account-ride-credit">${store.rideCredits || 0} admin ride credits</span><div class="account-admin-actions"><button type="button" class="secondary-button" data-adjust-ride-credits="${escapeHtml(store.id)}">Adjust credits</button><button type="button" class="secondary-button" data-reset-account="business" data-reset-account-id="${escapeHtml(store.id)}">Reset password</button></div><form class="store-whatsapp-form" data-store-whatsapp-form data-store-id="${escapeHtml(store.id)}"><label class="field"><span>WhatsApp ordering number</span><input name="whatsappPhone" type="tel" inputmode="tel" autocomplete="tel" value="${escapeHtml(store.whatsappPhone || '')}" placeholder="+234 801 234 5678" /></label><button class="secondary-button" type="submit">Save number</button></form></article>`;
     }).join('');
   }
 
@@ -734,52 +857,16 @@
     runForm.elements.riderId.value = activeRiders().some(rider => rider.id === previousRiderId) ? previousRiderId : activeRiders()[0]?.id || '';
     runForm.querySelector('button[type="submit"]').disabled = !activeAreas.length || !activeRiders().length;
 
-    const timeInputValue = value => {
-      const minutes = timeOrder(value);
-      return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-    };
-    const scheduleRiderOptions = selectedId => {
-      const choices = riders.filter(rider => rider.active || rider.id === selectedId);
-      return `<option value="">No default rider</option>${choices.map(rider => `<option value="${escapeHtml(rider.id)}" ${rider.id === selectedId ? 'selected' : ''}>${escapeHtml(rider.name)}${rider.active ? '' : ' · unavailable'}</option>`).join('')}`;
-    };
-    const weeklyDrafts = new Map($$('[data-area-schedule-form]', $('#serviceAreaList')).map(form => [
-      form.dataset.areaScheduleForm,
-      {
-        weekday: form.elements.weekday.value,
-        time: form.elements.time.value,
-        riderId: form.elements.riderId.value,
-        originalWeekday: form.dataset.originalWeekday,
-        originalTime: form.dataset.originalTime
-      }
-    ]));
     $('#serviceAreaList').innerHTML = serviceAreas.length ? [...serviceAreas].sort((a, b) => a.name.localeCompare(b.name)).map(area => {
       const areaSchedules = serviceAreaSchedules.filter(schedule => schedule.serviceAreaId === area.id);
-      const draft = weeklyDrafts.get(area.id);
-      const scheduleRows = areaSchedules.length ? areaSchedules.map(schedule => `
-        <div class="area-schedule-row">
-          <strong>${WEEKDAYS[schedule.weekday]} · ${escapeHtml(schedule.time)}</strong>
-          <span>${escapeHtml(schedule.riderName || 'No default rider')}</span>
-          <div>
-            <button type="button" class="text-button" data-edit-weekly-area="${escapeHtml(area.id)}" data-edit-weekly-day="${schedule.weekday}" data-edit-weekly-time="${timeInputValue(schedule.time)}" data-edit-weekly-rider="${escapeHtml(schedule.riderId || '')}">Edit</button>
-            <button type="button" class="text-button" data-remove-weekly-area="${escapeHtml(area.id)}" data-remove-weekly-day="${schedule.weekday}" data-remove-weekly-time="${timeInputValue(schedule.time)}">Remove</button>
-          </div>
-        </div>`).join('') : '<div class="route-empty">No weekly departures configured for this area.</div>';
+      const defaultRiders = areaSchedules.filter(schedule => schedule.riderId).length;
       return `
         <article class="service-area-card">
           <div class="service-area-card-header">
-            <div class="service-area-info"><span class="zone-dot ${zoneColor(area.name)}"></span><div><strong>${escapeHtml(area.name)}</strong><small>${area.active ? 'Available for new bookings' : 'Unavailable for new bookings'}</small></div></div>
-            <div class="service-area-actions"><button type="button" class="secondary-button" data-edit-service-area="${escapeHtml(area.id)}">Rename</button><button type="button" class="secondary-button" data-toggle-service-area="${escapeHtml(area.id)}">${area.active ? 'Set unavailable' : 'Make available'}</button></div>
+            <div class="service-area-info"><span class="zone-dot ${zoneColor(area.name)}"></span><div><strong>${escapeHtml(area.name)}</strong><small>${area.active ? 'Available for new bookings' : 'Unavailable for new bookings'} · ${areaSchedules.length} weekly departures · ${defaultRiders} default riders assigned</small></div></div>
+            <div class="service-area-actions"><button type="button" class="secondary-button" data-edit-service-area="${escapeHtml(area.id)}">Edit pricing</button><button type="button" class="secondary-button" data-toggle-service-area="${escapeHtml(area.id)}">${area.active ? 'Make unavailable' : 'Make available'}</button></div>
           </div>
-          <div class="area-schedule-editor">
-            <div><strong>Weekly departures and rider defaults</strong><small>Applies to this area on the selected weekday and repeats weekly.</small></div>
-            <form class="area-schedule-form" data-area-schedule-form="${escapeHtml(area.id)}" data-original-weekday="${escapeHtml(draft?.originalWeekday || '')}" data-original-time="${escapeHtml(draft?.originalTime || '')}">
-              <label class="field"><span>Weekday</span><select name="weekday">${WEEKDAYS.map((day, index) => `<option value="${index}" ${String(index) === (draft?.weekday || '0') ? 'selected' : ''}>${day}</option>`).join('')}</select></label>
-              <label class="field"><span>Departure</span><input name="time" type="time" required value="${escapeHtml(draft?.time || '11:00')}" /></label>
-              <label class="field"><span>Default rider</span><select name="riderId">${scheduleRiderOptions(draft?.riderId || '')}</select></label>
-              <button class="secondary-button" type="submit">${draft?.originalWeekday ? 'Update weekly slot' : 'Save weekly slot'}</button>
-            </form>
-            <div class="area-schedule-list">${scheduleRows}</div>
-          </div>
+          <div class="service-area-prices" aria-label="Base parcel prices"><span class="route-price-chip"><small>SMALL</small><strong>${formatMoney(area.fees.Small)}</strong></span><span class="route-price-chip"><small>MEDIUM</small><strong>${formatMoney(area.fees.Medium)}</strong></span><span class="route-price-chip"><small>LARGE</small><strong>${formatMoney(area.fees.Large)}</strong></span><small class="route-discount-note">Shared-run discounts apply</small></div>
         </article>`;
     }).join('') : '<div class="route-empty">No service areas have been added yet. Add one to make it available for bookings.</div>';
 
@@ -794,13 +881,73 @@
     }).join('') : '<div class="route-empty">No future rider assignments. Add a weekly default or a one-off date assignment above.</div>';
   }
 
-  function render() { populateCustomerAccounts(); populateServiceAreaOptions(); populateRiderOptions(); syncDailyRouteOptions($('#customerBookingForm')); syncDailyRouteOptions($('#deliveryForm')); renderOverview(); renderDeliveries(); renderRoutes(); renderStores(); renderServiceAreas(); renderRiderDirectory(); renderCustomerBookings(); renderRiderApp(); }
+  function renderWeeklyAssignments() {
+    const form = $('#weeklyScheduleForm');
+    const areaSelect = form.elements.serviceAreaId;
+    const selectedArea = areaSelect.value;
+    const activeAreas = serviceAreas.filter(area => area.active);
+    areaSelect.innerHTML = activeAreas.map(area => `<option value="${escapeHtml(area.id)}">${escapeHtml(area.name)}</option>`).join('');
+    areaSelect.value = activeAreas.some(area => area.id === selectedArea) ? selectedArea : activeAreas[0]?.id || '';
+    areaSelect.disabled = !activeAreas.length;
+
+    const daySelect = form.elements.weekday;
+    const selectedDay = daySelect.value || '0';
+    const mondayFirstDays = [{ day: 'Monday', value: 1 }, { day: 'Tuesday', value: 2 }, { day: 'Wednesday', value: 3 }, { day: 'Thursday', value: 4 }, { day: 'Friday', value: 5 }, { day: 'Saturday', value: 6 }, { day: 'Sunday', value: 0 }];
+    daySelect.innerHTML = mondayFirstDays.map(item => `<option value="${item.value}">${item.day}</option>`).join('');
+    daySelect.value = selectedDay;
+
+    const riderSelect = form.elements.riderId;
+    const selectedRider = riderSelect.value;
+    riderSelect.innerHTML = `<option value="">No default rider</option>${riders.filter(rider => rider.active || rider.id === selectedRider).map(rider => `<option value="${escapeHtml(rider.id)}">${escapeHtml(rider.name)}${rider.active ? '' : ' · unavailable'}</option>`).join('')}`;
+    riderSelect.value = selectedRider;
+    updateWeeklyAssignmentScope();
+
+    const timeInputValue = value => {
+      const minutes = timeOrder(value);
+      return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    };
+    $('#weeklyScheduleList').innerHTML = serviceAreas.length ? serviceAreas.map(area => {
+      const areaSchedules = serviceAreaSchedules.filter(schedule => schedule.serviceAreaId === area.id);
+      const days = WEEKDAYS.map((day, weekday) => {
+        const daySchedules = areaSchedules.filter(schedule => schedule.weekday === weekday).sort((a, b) => timeOrder(a.time) - timeOrder(b.time));
+        if (!daySchedules.length) return '';
+        const rows = daySchedules.map(schedule => `<div class="weekly-assignment-row"><strong>${escapeHtml(schedule.time)}</strong><span>${escapeHtml(schedule.riderName || 'No default rider')}</span><div><button type="button" class="text-button" data-edit-weekly-area="${escapeHtml(area.id)}" data-edit-weekly-day="${schedule.weekday}" data-edit-weekly-time="${timeInputValue(schedule.time)}" data-edit-weekly-rider="${escapeHtml(schedule.riderId || '')}">Edit</button><button type="button" class="text-button" data-remove-weekly-area="${escapeHtml(area.id)}" data-remove-weekly-day="${schedule.weekday}" data-remove-weekly-time="${timeInputValue(schedule.time)}">Remove</button></div></div>`).join('');
+        const assigned = daySchedules.filter(schedule => schedule.riderId).length;
+        return `<details class="weekly-day-group"><summary><strong>${day}</strong><span>${daySchedules.map(schedule => escapeHtml(schedule.time)).join(' · ')}</span><small>${assigned}/${daySchedules.length} assigned</small><b aria-hidden="true">⌄</b></summary><div>${rows}</div></details>`;
+      }).join('');
+      const assigned = areaSchedules.filter(schedule => schedule.riderId).length;
+      return `<details class="weekly-area-group"><summary><strong>${escapeHtml(area.name)}</strong><span>${assigned} of ${areaSchedules.length} departures have a default rider</span><b aria-hidden="true">⌄</b></summary><div class="weekly-area-days">${days || '<p class="route-empty">No weekly departures configured.</p>'}</div></details>`;
+    }).join('') : '<div class="route-empty">Add a service area before setting weekly departures.</div>';
+  }
+
+  function updateWeeklyAssignmentScope() {
+    const form = $('#weeklyScheduleForm');
+    const scope = form.elements.scope.value;
+    const weekdayField = form.elements.weekday.closest('.field');
+    const timeField = form.elements.time.closest('.field');
+    weekdayField.classList.toggle('hidden', scope === 'week');
+    timeField.classList.toggle('hidden', scope !== 'departure');
+    form.elements.weekday.required = scope !== 'week';
+    form.elements.time.required = scope === 'departure';
+    $('#weeklyScopeHint').textContent = scope === 'week'
+      ? 'Sets this rider on every scheduled departure, every day of the week.'
+      : scope === 'day'
+        ? 'Sets this rider on each scheduled departure that day. Each parcel booking still uses one departure time.'
+        : 'Sets the default rider for one weekday and departure time.';
+    const button = form.querySelector('[type="submit"]');
+    if (!form.dataset.originalWeekday) {
+      button.innerHTML = scope === 'week' ? 'Assign rider all week <span>→</span>' : scope === 'day' ? 'Assign rider all day <span>→</span>' : 'Save departure rider <span>→</span>';
+    }
+  }
+
+  function render() { populateCustomerAccounts(); populateServiceAreaOptions(); populateRiderOptions(); syncDailyRouteOptions($('#customerBookingForm')); syncDailyRouteOptions($('#deliveryForm')); renderOverview(); renderDeliveries(); renderRoutes(); renderStores(); renderServiceAreas(); renderWeeklyAssignments(); renderSubscriptionPlanEditor(); renderAdminSubscriptions(); renderRidePlanPanel(); updatePayerForm(); renderRiderDirectory(); renderCustomerBookings(); renderRiderApp(); }
 
   function renderMobileNav(name) {
     const isAdmin = currentUser?.role === 'admin';
-    const items = name === 'customer'
+    const items = name === 'customer' || name === 'subscription'
       ? [
           { label: 'Book', icon: '+', scroll: 'customerBookingForm', active: 'book' },
+          { label: 'My plan', icon: '◷', view: 'subscription', active: 'plan' },
           { label: 'Track', icon: '⌖', scroll: 'customerBookingsSection', active: 'track' },
           { label: 'Help', icon: '?', help: true, active: 'help' }
         ]
@@ -821,10 +968,12 @@
     const adminMoreViews = [
       { label: 'Rider management', view: 'riders', icon: '♙' },
       { label: 'Customers', view: 'stores', icon: '▦' },
-      { label: 'Service areas', view: 'service-areas', icon: '⌖' }
+      { label: 'Service areas', view: 'service-areas', icon: '⌖' },
+      { label: 'Subscription plans', view: 'subscription-plans', icon: '◷' },
+      { label: 'Subscriptions', view: 'admin-subscriptions', icon: '▤' }
     ];
     const inAdminMore = isAdmin && adminMoreViews.some(item => item.view === name);
-    const selected = name === 'customer' ? 'book' : name === 'rider' ? 'run' : inAdminMore ? 'more' : name;
+    const selected = name === 'customer' ? 'book' : name === 'subscription' ? 'plan' : name === 'rider' ? 'run' : inAdminMore ? 'more' : name;
     $('#mobileBottomNav').innerHTML = items.map(item => {
       const action = item.more ? 'data-mobile-more' : item.view ? `data-mobile-view="${item.view}"` : item.scroll ? `data-mobile-scroll="${item.scroll}"` : 'data-mobile-help';
       const active = item.active === selected;
@@ -838,26 +987,26 @@
 
   function showView(name, scrollToTop = true) {
     const roleDefault = currentUser?.role === 'customer' ? 'customer' : currentUser?.role === 'rider' ? 'rider' : 'overview';
-    const allowedViews = currentUser?.role === 'admin' ? ['overview', 'deliveries', 'routes', 'service-areas', 'riders', 'stores'] : [roleDefault];
+    const allowedViews = currentUser?.role === 'admin' ? ['overview', 'deliveries', 'routes', 'service-areas', 'riders', 'stores', 'subscription-plans', 'admin-subscriptions'] : currentUser?.role === 'customer' ? ['customer', 'subscription'] : [roleDefault];
     if (!allowedViews.includes(name)) name = roleDefault;
     currentView = name;
     mobileMoreOpen = false;
     $$('.view').forEach(view => view.classList.toggle('active', view.id === `view-${name}`));
     $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === name));
-    const title = ({ overview: 'Overview', deliveries: 'Deliveries', routes: 'Runs', 'service-areas': 'Service areas', riders: 'Riders', stores: 'Business customers', customer: 'Business portal', rider: 'Rider app' })[name] || 'Overview';
+    const title = ({ overview: 'Overview', deliveries: 'Deliveries', routes: 'Runs', 'service-areas': 'Service areas', riders: 'Riders', stores: 'Business customers', customer: 'Business portal', subscription: 'My plan', 'subscription-plans': 'Subscription plans', 'admin-subscriptions': 'Subscriptions', rider: 'Rider app' })[name] || 'Overview';
     $('#crumbTitle').textContent = title;
-    const externalRole = name === 'customer' || name === 'rider';
+    const externalRole = name === 'customer' || name === 'subscription' || name === 'rider';
     document.body.classList.toggle('customer-mode', externalRole);
-    $('#brandModeLabel').textContent = name === 'customer' ? 'BUSINESS PORTAL' : name === 'rider' ? 'RIDER APP' : 'DISPATCH ADMIN';
+    $('#brandModeLabel').textContent = name === 'customer' || name === 'subscription' ? 'BUSINESS PORTAL' : name === 'rider' ? 'RIDER APP' : 'DISPATCH ADMIN';
     $('#sidebar').classList.remove('open');
     renderMobileNav(name);
     if (scrollToTop) window.scrollTo({ top: 0, behavior: 'smooth' });
     if (name === 'overview' && currentUser?.role === 'admin') {
-      setTimeout(() => {
+      setTimeout(async () => {
         if (currentView !== 'overview' || currentUser?.role !== 'admin') return;
-        const map = initializeRiderMap();
+        const map = await initializeRiderMap();
         if (map) {
-          map.invalidateSize();
+          if (!googleMapEnabled) map.invalidateSize();
           refreshRiderLocations();
         }
       }, 100);
@@ -904,13 +1053,58 @@
     setTimeout(() => form.elements.name.focus(), 30);
   }
 
+  function openAccountPasswordModal(type, id) {
+    const account = type === 'business' ? stores.find(item => item.id === id) : riders.find(item => item.id === id);
+    if (!account) return;
+    accountPasswordTarget = { type, id };
+    $('#accountPasswordTitle').textContent = `Reset ${type === 'business' ? 'business' : 'rider'} password`;
+    $('#accountPasswordSubtitle').textContent = `${account.name} · ${account.accountEmail || 'No sign-in email on file'}`;
+    $('#accountPasswordForm').reset();
+    $('#resetLinkOutput').classList.add('hidden');
+    $('#accountPasswordModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function openRideCreditsModal(storeId) {
+    const store = stores.find(item => item.id === storeId);
+    if (!store) return;
+    rideCreditsTarget = storeId;
+    $('#rideCreditsTitle').textContent = `Ride credits · ${store.name}`;
+    $('#rideCreditsSubtitle').textContent = store.accountEmail || 'Business account';
+    $('#rideCreditsCurrent').textContent = `Current admin credit balance: ${store.rideCredits || 0} rides.`;
+    $('#rideCreditsForm').reset();
+    $('#rideCreditsModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function openAssignSubscriptionModal() {
+    const form = $('#assignSubscriptionForm');
+    form.reset();
+    form.elements.storeId.innerHTML = stores.map(store => `<option value="${escapeHtml(store.id)}">${escapeHtml(store.name)}</option>`).join('');
+    form.elements.storeId.disabled = !stores.length;
+    form.querySelector('[type="submit"]').disabled = !stores.length;
+    $('#assignSubscriptionModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function showForcedPasswordModal(currentPassword = '') {
+    const form = $('#forcedPasswordForm');
+    form.reset();
+    form.elements.currentPassword.value = currentPassword;
+    $('#forcedPasswordModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
   function openServiceAreaModal(id = null) {
     const area = serviceAreas.find(item => item.id === id);
     editingServiceAreaId = area?.id || null;
     const form = $('#serviceAreaForm');
     form.reset();
     form.elements.name.value = area?.name || '';
-    $('#serviceAreaModalTitle').textContent = area ? 'Rename service area' : 'Add a service area';
+    form.elements.feeSmall.value = area?.fees?.Small ?? 1800;
+    form.elements.feeMedium.value = area?.fees?.Medium ?? 2500;
+    form.elements.feeLarge.value = area?.fees?.Large ?? 3400;
+    $('#serviceAreaModalTitle').textContent = area ? 'Edit route & pricing' : 'Add a service area';
     form.querySelector('[type="submit"]').innerHTML = area ? 'Save changes <span>→</span>' : 'Add service area <span>→</span>';
     $('#serviceAreaModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -924,11 +1118,17 @@
     const name = form.elements.name.value.trim();
     button.disabled = true;
     try {
+      const body = {
+        name,
+        feeSmall: Number(form.elements.feeSmall.value),
+        feeMedium: Number(form.elements.feeMedium.value),
+        feeLarge: Number(form.elements.feeLarge.value)
+      };
       await apiRequest(editingServiceAreaId
         ? `/api/service-areas/${encodeURIComponent(editingServiceAreaId)}`
         : '/api/service-areas', {
         method: editingServiceAreaId ? 'PATCH' : 'POST',
-        body: JSON.stringify({ name })
+        body: JSON.stringify(body)
       });
       if (!await refreshState(false)) throw new Error('Service area was saved, but the list could not be refreshed.');
       const savedName = name;
@@ -939,6 +1139,50 @@
     } catch (error) {
       showToast(error.message);
     } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function buyRidePlan(rideCount, button) {
+    if (button) button.disabled = true;
+    try {
+      const checkout = await apiRequest('/api/subscriptions/payment', {
+        method: 'POST', body: JSON.stringify({ rideCount })
+      });
+      window.location.assign(checkout.authorizationUrl);
+    } catch (error) {
+      showToast(error.message);
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function verifySubscriptionPayment(reference, button) {
+    if (button) button.disabled = true;
+    try {
+      await apiRequest('/api/subscriptions/verify', { method: 'POST', body: JSON.stringify({ reference }) });
+      await refreshState(false);
+      showToast('Payment confirmed · your rides are now available.');
+    } catch (error) {
+      await refreshState(false);
+      showToast(error.message);
+    }
+  }
+
+  async function saveSubscriptionPlanPrice(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const { plan } = await apiRequest(`/api/subscription-plans/${form.dataset.planRides}`, {
+        method: 'PATCH', body: JSON.stringify({ price: Number(form.elements.price.value) })
+      });
+      subscriptionPlans = subscriptionPlans.map(item => item.rideCount === plan.rideCount ? plan : item);
+      renderSubscriptionPlanEditor();
+      renderRidePlanPanel();
+      showToast(`${plan.rideCount}-ride plan price updated.`);
+    } catch (error) {
+      showToast(error.message);
       button.disabled = false;
     }
   }
@@ -965,12 +1209,14 @@
     const form = event.target;
     const button = form.querySelector('[type="submit"]');
     const data = Object.fromEntries(new FormData(form).entries());
+    const serviceAreaId = data.serviceAreaId;
     button.disabled = true;
     try {
       await apiRequest('/api/service-area-run-schedules', {
         method: 'POST',
         body: JSON.stringify({
-          serviceAreaId: form.dataset.areaScheduleForm,
+          serviceAreaId,
+          scope: data.scope || 'departure',
           weekday: Number(data.weekday),
           time: data.time,
           riderId: data.riderId || null,
@@ -978,8 +1224,13 @@
           previousTime: form.dataset.originalTime || null
         })
       });
+      form.dataset.originalWeekday = '';
+      form.dataset.originalTime = '';
+      form.elements.scope.value = 'departure';
+      updateWeeklyAssignmentScope();
       if (!await refreshState(false)) throw new Error('Weekly schedule was saved, but the views could not be refreshed.');
-      showToast(`Weekly ${WEEKDAYS[Number(data.weekday)]} run updated for ${serviceAreas.find(area => area.id === form.dataset.areaScheduleForm)?.name || 'service area'}.`);
+      const scopeLabel = data.scope === 'week' ? 'all weekly departures' : data.scope === 'day' ? `all ${WEEKDAYS[Number(data.weekday)]} departures` : `${WEEKDAYS[Number(data.weekday)]} at ${data.time}`;
+      showToast(`Rider assigned to ${scopeLabel} for ${serviceAreas.find(area => area.id === serviceAreaId)?.name || 'service area'}.`);
     } catch (error) {
       showToast(error.message);
     } finally {
@@ -1100,7 +1351,7 @@
       await refreshState(false);
       closeModal();
       openRunDetail(order.runId);
-      showToast(`${order.id} recorded · payment is pending`);
+      showToast(order.paymentStatus === 'Paid' ? `${order.id} recorded · one monthly ride used` : `${order.id} recorded · payment is pending`);
     } catch (error) {
       showToast(error.message);
     } finally {
@@ -1133,7 +1384,7 @@
         })
       });
       await refreshState(false);
-      if (data.payer === 'business') {
+      if (order.payer === 'business' && order.paymentStatus !== 'Paid') {
         const checkout = await apiRequest(`/api/orders/${encodeURIComponent(order.id)}/payment`, { method: 'POST', body: JSON.stringify({}) });
         window.location.assign(checkout.authorizationUrl);
         return;
@@ -1142,7 +1393,7 @@
       const trackButton = $('#mobileBottomNav [data-mobile-scroll="customerBookingsSection"]');
       $$('.mobile-nav-item').forEach(item => item.classList.toggle('active', item === trackButton));
       $('#customerBookingsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      showToast(`${order.id} booked · recipient pays on receipt`);
+      showToast(order.rideCreditUsed ? `${order.id} booked · one admin ride credit used` : order.paymentStatus === 'Paid' ? `${order.id} booked · one monthly ride used` : `${order.id} booked · recipient pays on receipt`);
     } catch (error) {
       showToast(error.message);
     } finally {
@@ -1161,6 +1412,18 @@
 
   async function verifyPaystackReturn() {
     const params = new URLSearchParams(window.location.search);
+    const subscriptionReference = params.get('subscription_reference');
+    if (subscriptionReference) {
+      try {
+        await apiRequest('/api/subscriptions/verify', { method: 'POST', body: JSON.stringify({ reference: subscriptionReference }) });
+        history.replaceState({}, '', window.location.pathname);
+        await refreshState(false);
+        showToast('Monthly ride plan active · your rides are ready to use.');
+      } catch (error) {
+        showToast(error.message);
+      }
+      return;
+    }
     const reference = params.get('reference');
     if (!reference) return;
     try {
@@ -1370,9 +1633,8 @@
   $('#riderForm').addEventListener('submit', createRider);
   $('#serviceAreaForm').addEventListener('submit', saveServiceArea);
   $('#futureRunScheduleForm').addEventListener('submit', saveFutureRunSchedule);
-  $('#serviceAreaList').addEventListener('submit', event => {
-    if (event.target.matches('[data-area-schedule-form]')) void saveWeeklySchedule(event);
-  });
+  $('#weeklyScheduleForm').addEventListener('submit', saveWeeklySchedule);
+  $('#weeklyScheduleForm').elements.scope.addEventListener('change', updateWeeklyAssignmentScope);
   $('#storeForm').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1391,6 +1653,118 @@
       button.disabled = false;
     }
   });
+  $('#accountPasswordForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!accountPasswordTarget) return;
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await apiRequest(`/api/admin/accounts/${accountPasswordTarget.type}/${encodeURIComponent(accountPasswordTarget.id)}/password`, {
+        method: 'POST', body: JSON.stringify({ password: form.elements.password.value })
+      });
+      closeModal();
+      showToast('Temporary password set. They must change it at next sign-in.');
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  async function makeAccountResetLink(sendEmail) {
+    if (!accountPasswordTarget) return;
+    const button = sendEmail ? $('#emailResetLink') : $('#createResetLink');
+    button.disabled = true;
+    try {
+      const result = await apiRequest(`/api/admin/accounts/${accountPasswordTarget.type}/${encodeURIComponent(accountPasswordTarget.id)}/reset-link`, {
+        method: 'POST', body: JSON.stringify({ sendEmail })
+      });
+      $('#resetLinkValue').value = result.resetUrl;
+      $('#resetLinkOutput').classList.remove('hidden');
+      $('#resetLinkStatus').textContent = result.emailSent ? 'Sent to the account email.' : result.emailUnavailable ? 'Email sending is not configured. Copy and share the link directly.' : result.emailFailed ? 'Email could not be sent. Copy and share the link directly.' : 'Link created. Copy and share it with the account holder.';
+      if (result.emailSent) showToast('Password reset link emailed.');
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  $('#createResetLink').addEventListener('click', () => makeAccountResetLink(false));
+  $('#emailResetLink').addEventListener('click', () => makeAccountResetLink(true));
+  $('#copyResetLink').addEventListener('click', async () => {
+    const input = $('#resetLinkValue');
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch {
+      input.select();
+      document.execCommand('copy');
+    }
+    showToast('Reset link copied.');
+  });
+  $('#rideCreditsForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!rideCreditsTarget) return;
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const result = await apiRequest(`/api/stores/${encodeURIComponent(rideCreditsTarget)}/ride-credits`, {
+        method: 'POST', body: JSON.stringify({ amount: Number(form.elements.amount.value), reason: form.elements.reason.value })
+      });
+      stores = stores.map(store => store.id === result.storeId ? { ...store, rideCredits: result.rideCredits } : store);
+      rideCredits = Number(stores.find(store => store.id === currentUser?.storeId)?.rideCredits || 0);
+      renderStores();
+      updatePayerForm();
+      closeModal();
+      showToast(`Ride credit balance updated to ${result.rideCredits}.`);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $('#assignSubscriptionButton').addEventListener('click', openAssignSubscriptionModal);
+  $('#assignSubscriptionForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const result = await apiRequest('/api/admin/subscriptions', {
+        method: 'POST',
+        body: JSON.stringify({ storeId: form.elements.storeId.value, rideCount: Number(form.elements.rideCount.value), reason: form.elements.reason.value })
+      });
+      await refreshState(false);
+      closeModal();
+      showView('admin-subscriptions');
+      showToast(`Admin plan assigned · ${result.rideCount} rides for 30 days.`);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  $('#forcedPasswordForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      await apiRequest('/api/auth/password-change', {
+        method: 'POST', body: JSON.stringify({ currentPassword: form.elements.currentPassword.value, password: form.elements.password.value })
+      });
+      const loaded = await refreshState(false);
+      if (!loaded) throw new Error('Password changed, but your workspace could not be loaded. Please sign in again.');
+      $('#forcedPasswordModal').classList.add('hidden');
+      document.body.style.overflow = '';
+      showView(currentUser.role === 'admin' ? 'overview' : currentUser.role);
+      showToast('Password updated.');
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('#storeGrid').addEventListener('submit', async event => {
     const form = event.target;
     if (!form.matches('[data-store-whatsapp-form]')) return;
@@ -1402,7 +1776,7 @@
         method: 'PATCH',
         body: JSON.stringify({ whatsappPhone: form.elements.whatsappPhone.value })
       });
-      stores = stores.map(item => item.id === store.id ? store : item);
+      stores = stores.map(item => item.id === store.id ? { ...item, ...store, accountEmail: item.accountEmail, rideCredits: item.rideCredits } : item);
       renderStores();
       showToast(store.whatsappPhone ? 'WhatsApp ordering number linked.' : 'WhatsApp number unlinked.');
     } catch (error) {
@@ -1421,6 +1795,11 @@
     try {
       const result = await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify(data) });
       applyUser(result.user);
+      if (result.user.mustChangePassword) {
+        form.elements.password.value = '';
+        showForcedPasswordModal(data.password);
+        return;
+      }
       const loaded = await refreshState(false);
       if (!loaded) throw new Error('Signed in, but your workspace could not be loaded. Please try again.');
       showView(result.user.role === 'admin' ? 'overview' : result.user.role);
@@ -1443,6 +1822,17 @@
   $('#runDateFilter').addEventListener('change', () => { selectedRunId = null; renderRoutes(); });
   $('#customerBookingForm').elements.pickupMethod.addEventListener('change', updatePickupForm);
   $('#customerBookingForm').elements.payer.addEventListener('change', updatePayerForm);
+  $('#ridePlanPanel').addEventListener('click', event => {
+    const button = event.target.closest('[data-buy-ride-plan]');
+    if (button) void buyRidePlan(Number(button.dataset.buyRidePlan), button);
+  });
+  $('#pendingSubscriptionPayments').addEventListener('click', event => {
+    const button = event.target.closest('[data-verify-plan-payment]');
+    if (button) void verifySubscriptionPayment(button.dataset.verifyPlanPayment, button);
+  });
+  $('#subscriptionPlanEditor').addEventListener('submit', event => {
+    if (event.target.matches('[data-plan-rides]')) void saveSubscriptionPlanPrice(event);
+  });
   $('#customerBookingForm [name="store"]').addEventListener('change', renderCustomerBookings);
   $('#riderSelect').addEventListener('change', renderRiderApp);
   $('#riderLocationButton').addEventListener('click', toggleLocationSharing);
@@ -1464,19 +1854,26 @@
   document.addEventListener('click', event => {
     const payOrder = event.target.closest('[data-pay-order]');
     if (payOrder) { startPaystackCheckout(payOrder.dataset.payOrder); return; }
+    const resetAccount = event.target.closest('[data-reset-account]');
+    if (resetAccount) { openAccountPasswordModal(resetAccount.dataset.resetAccount, resetAccount.dataset.resetAccountId); return; }
+    const adjustCredits = event.target.closest('[data-adjust-ride-credits]');
+    if (adjustCredits) { openRideCreditsModal(adjustCredits.dataset.adjustRideCredits); return; }
     const editServiceArea = event.target.closest('[data-edit-service-area]');
     if (editServiceArea) { openServiceAreaModal(editServiceArea.dataset.editServiceArea); return; }
     const serviceAreaToggle = event.target.closest('[data-toggle-service-area]');
     if (serviceAreaToggle) { toggleServiceArea(serviceAreaToggle.dataset.toggleServiceArea); return; }
     const editWeeklySchedule = event.target.closest('[data-edit-weekly-area]');
     if (editWeeklySchedule) {
-      const form = $$('[data-area-schedule-form]').find(item => item.dataset.areaScheduleForm === editWeeklySchedule.dataset.editWeeklyArea);
-      if (!form) return;
+      const form = $('#weeklyScheduleForm');
+      form.elements.serviceAreaId.value = editWeeklySchedule.dataset.editWeeklyArea;
+      form.elements.scope.value = 'departure';
       form.elements.weekday.value = editWeeklySchedule.dataset.editWeeklyDay;
       form.elements.time.value = editWeeklySchedule.dataset.editWeeklyTime;
       form.elements.riderId.value = editWeeklySchedule.dataset.editWeeklyRider;
       form.dataset.originalWeekday = editWeeklySchedule.dataset.editWeeklyDay;
       form.dataset.originalTime = editWeeklySchedule.dataset.editWeeklyTime;
+      updateWeeklyAssignmentScope();
+      form.querySelector('[type="submit"]').innerHTML = 'Update departure rider <span>→</span>';
       form.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -1520,6 +1917,7 @@
       return;
     }
     if (button.dataset.mobileScroll) {
+      if (currentView !== 'customer') showView('customer', false);
       $$('.mobile-nav-item').forEach(item => {
         const active = item === button;
         item.classList.toggle('active', active);
@@ -1571,6 +1969,10 @@
   apiRequest('/api/auth/me')
     .then(({ user }) => {
       applyUser(user);
+      if (user.mustChangePassword) {
+        showForcedPasswordModal();
+        return null;
+      }
       return refreshState(false).then(loaded => {
         if (!loaded) throw new Error('Unable to load your workspace.');
         showView(user.role === 'admin' ? 'overview' : user.role);
