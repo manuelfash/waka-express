@@ -25,6 +25,7 @@
   let activityStatus = 'All';
   let currentView = 'customer';
   let mobileMoreOpen = false;
+  let customerOrderTab = 'active';
   let selectedRunId = null;
   let editingRiderId = null;
   let accountPasswordTarget = null;
@@ -731,7 +732,18 @@
   function renderCustomerBookings() {
     const selectedStore = $('#customerBookingForm [name="store"]').value;
     const accountOrders = [...orders].filter(order => order.storeId === selectedStore).sort((a, b) => b.createdAt - a.createdAt);
-    $('#customerBookings').innerHTML = accountOrders.length ? accountOrders.map(order => {
+    const isPrevious = order => ['Delivered', 'Cancelled'].includes(order.status);
+    const activeOrders = accountOrders.filter(order => !isPrevious(order));
+    const previousOrders = accountOrders.filter(isPrevious);
+    $('#activeOrderCount').textContent = activeOrders.length;
+    $('#previousOrderCount').textContent = previousOrders.length;
+    $('#activeOrdersTab').classList.toggle('active', customerOrderTab === 'active');
+    $('#activeOrdersTab').setAttribute('aria-selected', customerOrderTab === 'active' ? 'true' : 'false');
+    $('#previousOrdersTab').classList.toggle('active', customerOrderTab === 'previous');
+    $('#previousOrdersTab').setAttribute('aria-selected', customerOrderTab === 'previous' ? 'true' : 'false');
+    const visibleOrders = customerOrderTab === 'previous' ? previousOrders : activeOrders;
+    $('#customerBookings').setAttribute('aria-labelledby', customerOrderTab === 'previous' ? 'previousOrdersTab' : 'activeOrdersTab');
+    $('#customerBookings').innerHTML = visibleOrders.length ? visibleOrders.map(order => {
       const riderNote = order.status === 'Awaiting hub drop-off'
         ? 'Drop your parcel at the FastDropp dispatch hub'
         : order.status === 'At dispatch hub'
@@ -744,7 +756,15 @@
       const canClose = ['Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off'].includes(order.status);
       const closeAction = canClose ? `<button type="button" class="text-button" data-close-order="${escapeHtml(order.id)}">Close booking</button>` : '';
       return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}${closeAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div>${pinShare(order)}</article>`;
-    }).join('') : '<div class="route-empty">No bookings on this business account yet. Book a pickup above to get started.</div>';
+    }).join('') : customerOrderTab === 'previous'
+      ? '<div class="customer-orders-empty"><span>✓</span><strong>No previous orders yet</strong><p>Completed and cancelled deliveries will show up here.</p></div>'
+      : '<div class="customer-orders-empty"><span>↗</span><strong>No active deliveries</strong><p>Your new bookings and live delivery updates will appear here.</p><button type="button" class="secondary-button" data-customer-book>Book a delivery</button></div>';
+  }
+
+  function setCustomerOrderTab(tab, scrollToOrders = false) {
+    customerOrderTab = tab === 'previous' ? 'previous' : 'active';
+    renderCustomerBookings();
+    if (scrollToOrders) $('#customerBookingsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function renderRidePlanPanel() {
@@ -1069,11 +1089,11 @@
     $('#mobileBottomNav').innerHTML = items.map(item => {
       const action = item.more ? 'data-mobile-more' : item.view ? `data-mobile-view="${item.view}"` : item.scroll ? `data-mobile-scroll="${item.scroll}"` : 'data-mobile-help';
       const active = item.active === selected;
-      const expanded = item.more ? `aria-expanded="${mobileMoreOpen}"` : '';
+      const expanded = item.more ? `aria-expanded="${mobileMoreOpen}" aria-haspopup="menu" aria-controls="mobileMoreMenu"` : '';
       return `<button type="button" class="mobile-nav-item ${active ? 'active' : ''}" ${action} ${expanded} aria-current="${active ? 'page' : 'false'}"><span class="mobile-nav-icon" aria-hidden="true">${item.icon}</span><span>${item.label}</span></button>`;
     }).join('');
     const moreMenu = $('#mobileMoreMenu');
-    moreMenu.innerHTML = isAdmin ? adminMoreViews.map(item => `<button type="button" class="mobile-more-item ${name === item.view ? 'active' : ''}" data-mobile-view="${item.view}"><span aria-hidden="true">${item.icon}</span><span>${item.label}</span><b aria-hidden="true">›</b></button>`).join('') : '';
+    moreMenu.innerHTML = isAdmin ? adminMoreViews.map(item => `<button type="button" role="menuitem" class="mobile-more-item ${name === item.view ? 'active' : ''}" data-mobile-view="${item.view}"><span aria-hidden="true">${item.icon}</span><span>${item.label}</span><b aria-hidden="true">›</b></button>`).join('') : '';
     moreMenu.classList.toggle('hidden', !isAdmin || !mobileMoreOpen);
   }
 
@@ -1482,6 +1502,7 @@
         return;
       }
       showView('customer', false);
+      setCustomerOrderTab('active');
       const trackButton = $('#mobileBottomNav [data-mobile-scroll="customerBookingsSection"]');
       $$('.mobile-nav-item').forEach(item => item.classList.toggle('active', item === trackButton));
       $('#customerBookingsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2036,7 +2057,8 @@
     if (!button) return;
     if (button.hasAttribute('data-mobile-more')) {
       mobileMoreOpen = !mobileMoreOpen;
-      renderMobileNav(currentView);
+      $('#mobileMoreMenu').classList.toggle('hidden', !mobileMoreOpen);
+      button.setAttribute('aria-expanded', String(mobileMoreOpen));
       return;
     }
     if (button.dataset.mobileView) {
@@ -2045,6 +2067,7 @@
     }
     if (button.dataset.mobileScroll) {
       if (currentView !== 'customer') showView('customer', false);
+      if (button.dataset.mobileScroll === 'customerBookingsSection') setCustomerOrderTab('active');
       $$('.mobile-nav-item').forEach(item => {
         const active = item === button;
         item.classList.toggle('active', active);
@@ -2062,8 +2085,24 @@
   document.addEventListener('click', event => {
     if (mobileMoreOpen && !event.target.closest('#mobileBottomNav, #mobileMoreMenu')) {
       mobileMoreOpen = false;
-      renderMobileNav(currentView);
+      $('#mobileMoreMenu').classList.add('hidden');
+      $('#mobileBottomNav [data-mobile-more]')?.setAttribute('aria-expanded', 'false');
     }
+  });
+  $('#customerBookings').addEventListener('click', event => {
+    if (event.target.closest('[data-customer-book]')) {
+      document.getElementById('customerBookingForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+  $('#customerBookingsSection').addEventListener('click', event => {
+    const tab = event.target.closest('[data-customer-order-tab]');
+    if (tab) setCustomerOrderTab(tab.dataset.customerOrderTab);
+  });
+  $('#customerOrdersRefresh').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await refreshState(false); }
+    finally { button.disabled = false; }
   });
   $('#helpBtn').addEventListener('click', () => showToast('Dispatch support is ready to help. Ask your FastDropp team lead.'));
   $('#notificationBtn').addEventListener('click', () => showToast('You’re all caught up on dispatch updates.'));

@@ -755,6 +755,22 @@ body.business-mode .nav-item.active{background:#EEF3FF;color:#2F6BFF}
 .auth-gate .auth-card>small{display:block;margin-top:13px;color:#728096;font-size:10px;line-height:1.5;text-align:center}
 .booking-mobile-progress,.booking-mobile-controls,.booking-motion-strip{display:none}
 .booking-step-panel{display:contents}
+.customer-orders-section{margin-top:32px;scroll-margin-top:90px}
+.customer-orders-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px}
+.customer-orders-heading .eyebrow{margin:0 0 5px;color:#2f6bff}
+.customer-orders-heading h2{margin:0;color:#132033;font:800 22px/1.2 var(--display);letter-spacing:-.035em}
+.customer-orders-heading p:last-child{margin:6px 0 0;color:#6f7d92;font-size:12px;line-height:1.45}
+.customer-orders-refresh{min-height:38px;flex:0 0 auto}
+.customer-orders-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:0 0 12px;padding:5px;border:1px solid #dce4ef;border-radius:13px;background:#edf1f7}
+.customer-orders-tab{display:flex;justify-content:center;align-items:center;gap:8px;min-height:42px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:#6f7d92;font-size:12px;font-weight:700;white-space:nowrap}
+.customer-orders-tab span{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 5px;border-radius:99px;background:#fff;color:#69778d;font-size:10px}
+.customer-orders-tab.active{background:#fff;color:#164481;box-shadow:0 2px 8px #142a4612}
+.customer-orders-tab.active span{background:#eaf0ff;color:#2f6bff}
+.customer-orders-empty{display:grid;justify-items:center;gap:8px;padding:25px 16px;border:1px dashed #d3ddeb;border-radius:15px;background:#fff;text-align:center}
+.customer-orders-empty>span{display:grid;place-items:center;width:37px;height:37px;border-radius:12px;background:#eaf0ff;color:#2f6bff;font-size:18px;font-weight:800}
+.customer-orders-empty strong{color:#26364f;font-size:13px}
+.customer-orders-empty p{max-width:260px;margin:0;color:#78859a;font-size:11px;line-height:1.5}
+.customer-orders-empty .secondary-button{min-height:40px;margin-top:5px}
 @media(max-width:760px){
   .booking-card{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
   .booking-card-head{align-items:flex-start;margin:0 0 13px;padding:0 2px 13px;border:0}
@@ -780,7 +796,7 @@ body.business-mode .nav-item.active{background:#EEF3FF;color:#2F6BFF}
   .booking-step-panel.active{display:grid}
   .booking-card .field{gap:7px}
   .booking-card .field>span{font-size:10px;color:#43536b}
-  .booking-card .field input,.booking-card .field select{height:49px;padding:0 13px;border:1.5px solid #d8e1ed;border-radius:12px;background:#fff;color:#182a42;font-size:13px;box-shadow:0 2px 4px #132a4708;transition:border-color .18s,box-shadow .18s,transform .18s}
+  .booking-card .field input,.booking-card .field select{height:52px;padding:0 13px;border:1.5px solid #d8e1ed;border-radius:12px;background:#fff;color:#182a42;font-size:16px;box-shadow:0 2px 4px #132a4708;transition:border-color .18s,box-shadow .18s,transform .18s}
   .booking-card .field input:focus,.booking-card .field select:focus{border-color:#2f6bff;box-shadow:0 0 0 4px #2f6bff19;transform:translateY(-1px)}
   .booking-mobile-controls{display:flex;justify-content:space-between;gap:10px;margin:18px 0 2px}
   .booking-mobile-controls .primary-button{min-height:48px;min-width:145px;margin-left:auto;border-radius:13px;background:#F3631B;color:#102033;font-weight:800}
@@ -789,6 +805,26 @@ body.business-mode .nav-item.active{background:#EEF3FF;color:#2F6BFF}
   .booking-card .pay-button.mobile-final-submit{display:flex;width:100%;min-height:50px;margin-top:10px;border-radius:14px;background:#F3631B;color:#102033;font-weight:800}
   .booking-payment{margin-top:17px;padding:14px;border-radius:14px;background:#fff;border:1px solid #dde6f1}
   .payment-demo-note{padding:0 4px;color:#718098;font-size:10px;line-height:1.5}
+  input:not([type="checkbox"]):not([type="radio"]),select,textarea{font-size:16px}
+  .route-rider-select{font-size:16px}
+  .customer-orders-section{margin-top:31px;scroll-margin-top:calc(84px + env(safe-area-inset-top))}
+  .customer-orders-heading{align-items:center;margin-bottom:13px}
+  .customer-orders-heading h2{font-size:21px}
+  .customer-orders-heading p:last-child{max-width:260px;font-size:12px}
+  .customer-orders-refresh{min-height:42px;padding:0 10px;font-size:11px}
+  .customer-orders-tabs{position:sticky;top:calc(66px + env(safe-area-inset-top));z-index:4;gap:4px;margin-inline:-2px;padding:4px}
+  .customer-orders-tab{min-height:46px;padding:0 8px;font-size:12px}
+  .customer-booking-list{grid-template-columns:1fr;gap:10px}
+  .customer-order-card{padding:15px}
+  .customer-order-main{align-items:flex-start;gap:10px}
+  .customer-order-main .parcel-id{font-size:14px}
+  .customer-order-main .parcel-item{font-size:12px;line-height:1.4}
+  .customer-order-main .status-badge{flex:0 0 auto;font-size:10px}
+  .customer-order-details{justify-content:flex-start;flex-direction:column;gap:8px;font-size:11px;line-height:1.4}
+  .customer-order-details .secondary-button{min-height:42px;align-self:stretch;font-size:12px}
+  .customer-order-details .text-button{align-self:flex-start;font-size:11px}
+  .customer-order-rider{align-items:flex-start;font-size:11px;line-height:1.45}
+  .customer-orders-empty{min-height:175px;align-content:center}
 }
 @keyframes booking-step-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
 @keyframes booking-bike-bob{to{transform:translateY(-3px) rotate(-4deg)}}

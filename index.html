@@ -135,8 +135,14 @@
                 <article class="customer-support"><span>✳</span><div><strong>Need help with a booking?</strong><p>Our FastDropp dispatch team can help.</p></div></article>
               </aside>
             </div>
-            <div class="section-row customer-bookings-heading" id="customerBookingsSection"><div><h2>Your recent bookings</h2><p>Bookings created by your business account and their latest status.</p></div></div>
-            <div class="customer-booking-list" id="customerBookings"></div>
+            <section class="customer-orders-section" id="customerBookingsSection" aria-labelledby="customerOrdersTitle">
+              <div class="customer-orders-heading"><div><p class="eyebrow">DELIVERY ACTIVITY</p><h2 id="customerOrdersTitle">Your orders</h2><p>Follow active deliveries or check an earlier order.</p></div><button class="text-button customer-orders-refresh" id="customerOrdersRefresh" type="button">↻ Refresh</button></div>
+              <div class="customer-orders-tabs" role="tablist" aria-label="Your orders">
+                <button type="button" class="customer-orders-tab active" id="activeOrdersTab" role="tab" aria-selected="true" aria-controls="customerBookings" data-customer-order-tab="active">Active orders <span id="activeOrderCount">0</span></button>
+                <button type="button" class="customer-orders-tab" id="previousOrdersTab" role="tab" aria-selected="false" aria-controls="customerBookings" data-customer-order-tab="previous">Previous orders <span id="previousOrderCount">0</span></button>
+              </div>
+              <div class="customer-booking-list" id="customerBookings" role="tabpanel" aria-labelledby="activeOrdersTab"></div>
+            </section>
           </section>
 
           <section class="view" id="view-subscription">
@@ -268,7 +274,7 @@
     </div>
 
     <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation"></nav>
-    <div class="mobile-more-menu hidden" id="mobileMoreMenu" aria-label="More admin sections"></div>
+    <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu" aria-label="More admin sections"></div>
 
     <div class="modal-backdrop hidden" id="deliveryModal" role="presentation">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
