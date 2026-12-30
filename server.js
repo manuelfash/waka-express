@@ -251,7 +251,7 @@ async function createOrderForStore(client, storeId, body, createdVia = 'app') {
     : await client.query('SELECT id FROM runs WHERE service_date = $1 AND zone = $2 AND departure_time = $3 FOR UPDATE', [serviceDate, zone, timeSql]);
   const savedRunId = existingRun.rows[0].id;
   await client.query('SELECT id FROM runs WHERE id = $1 FOR UPDATE', [savedRunId]);
-  const count = await client.query('SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1', [savedRunId]);
+  const count = await client.query("SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1 AND status <> 'Cancelled'", [savedRunId]);
   const areaFees = { Small: serviceArea.rows[0].fee_small, Medium: serviceArea.rows[0].fee_medium, Large: serviceArea.rows[0].fee_large };
   const fee = deliveryFee(size, count.rows[0].count, areaFees);
   const next = await client.query("SELECT nextval('tracking_seq') AS id");
@@ -789,6 +789,8 @@ function mapOrder(row) {
     size: row.size,
     fee: row.fee,
     status: row.status,
+    closedAt: row.closed_at ? dateMillis(row.closed_at) : null,
+    closeReason: row.close_reason || null,
     paymentStatus: row.payment_status,
     subscriptionId: row.subscription_id || null,
     rideCreditUsed: Boolean(row.ride_credit_used),
@@ -818,6 +820,18 @@ function mapRun(row, orders = []) {
 }
 
 async function loadState(user) {
+  await pool.query(
+    `UPDATE deliveries delivery
+     SET status = 'Cancelled', closed_at = now(), close_reason = 'Payment was not completed within 24 hours.'
+     WHERE delivery.status IN ('Scheduled', 'Awaiting pickup')
+       AND delivery.payment_status = 'Pending' AND delivery.payer = 'business'
+       AND delivery.created_at < now() - interval '24 hours'
+       AND delivery.closed_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM payment_transactions payment
+         WHERE payment.tracking_id = delivery.tracking_id AND payment.status = 'success'
+       )`
+  );
   await materializeScheduledRuns(pool);
   await syncWeeklyRunAssignments(pool);
   let storeRows;
@@ -1162,12 +1176,13 @@ async function handleApi(req, res, url) {
     const user = await requireUser(req, ['customer']);
     const orderId = decodeURIComponent(paymentInitMatch[1]);
     const result = await pool.query(
-      `SELECT d.tracking_id, d.fee, d.payment_status, d.payer
+      `SELECT d.tracking_id, d.fee, d.payment_status, d.payer, d.status
        FROM deliveries d WHERE d.tracking_id = $1 AND d.store_id = $2`,
       [orderId, user.store_id]
     );
     const order = result.rows[0];
     if (!order) throw new HttpError(404, 'order_not_found', 'Parcel was not found on your business account.');
+    if (order.status === 'Cancelled') throw new HttpError(409, 'order_cancelled', 'This booking was closed. Create a new booking to pay and dispatch.');
     if (order.payer !== 'business') throw new HttpError(409, 'recipient_pays', 'This booking is set for the recipient to pay on delivery.');
     if (order.payment_status === 'Paid') throw new HttpError(409, 'already_paid', 'This parcel has already been paid.');
     const secret = process.env.PAYSTACK_SECRET_KEY;
@@ -1650,7 +1665,7 @@ async function handleApi(req, res, url) {
       );
       if (!saved.rowCount) throw new HttpError(409, 'run_already_started', 'An active or completed run cannot be rescheduled.');
       const deliveries = await client.query(
-        `SELECT tracking_id, payment_status, payer FROM deliveries WHERE run_id = $1 FOR UPDATE`,
+        `SELECT tracking_id, payment_status, payer FROM deliveries WHERE run_id = $1 AND status <> 'Cancelled' FOR UPDATE`,
         [saved.rows[0].id]
       );
       await client.query(
@@ -1660,7 +1675,7 @@ async function handleApi(req, res, url) {
                THEN 'Rider assigned'
              ELSE status
            END
-         WHERE run_id = $1`,
+         WHERE run_id = $1 AND status <> 'Cancelled'`,
         [saved.rows[0].id, riderId]
       );
       await client.query('COMMIT');
@@ -1967,7 +1982,7 @@ async function handleApi(req, res, url) {
     assert(SIZES.includes(size), 'Choose a supported parcel size.');
     const result = await pool.query(
       `SELECT count(d.tracking_id)::int AS count
-       FROM runs r LEFT JOIN deliveries d ON d.run_id = r.id
+       FROM runs r LEFT JOIN deliveries d ON d.run_id = r.id AND d.status <> 'Cancelled'
        WHERE r.service_date = $1 AND r.zone = $2 AND r.departure_time = $3`,
       [serviceDate, zone, toSqlTime(time)]
     );
@@ -2055,6 +2070,47 @@ async function handleApi(req, res, url) {
   }
 
   const orderStatusMatch = /^\/api\/orders\/([^/]+)\/status$/.exec(pathname);
+  const closeOrderMatch = /^\/api\/orders\/([^/]+)\/close$/.exec(pathname);
+  if (method === 'POST' && closeOrderMatch) {
+    requireSameOrigin(req);
+    const user = await requireUser(req, ['admin', 'customer']);
+    const body = await readJson(req);
+    const reason = requiredText(body.reason || (user.role === 'admin' ? 'Closed by dispatch admin.' : 'Cancelled by business customer.'), 'Close reason', 180);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const values = [decodeURIComponent(closeOrderMatch[1])];
+      const customerFilter = user.role === 'customer' ? (values.push(user.store_id), 'AND delivery.store_id = $2') : '';
+      const found = await client.query(
+        `SELECT delivery.status, delivery.payment_status, delivery.payer, delivery.run_id
+         FROM deliveries delivery WHERE delivery.tracking_id = $1 ${customerFilter} FOR UPDATE`, values
+      );
+      const order = found.rows[0];
+      if (!order) throw new HttpError(404, 'order_not_found', 'Parcel was not found.');
+      if (['Cancelled', 'Delivered', 'Picked up', 'In transit'].includes(order.status)) {
+        throw new HttpError(409, 'order_cannot_close', 'This parcel is already closed or has entered delivery.');
+      }
+      if (user.role === 'customer' && order.status !== 'Scheduled' && order.status !== 'Awaiting pickup' && order.status !== 'Awaiting hub drop-off') {
+        throw new HttpError(409, 'order_cannot_close', 'Contact dispatch to close a parcel already at the hub or assigned to a rider.');
+      }
+      await client.query(
+        `UPDATE deliveries SET status = 'Cancelled', closed_at = now(), close_reason = $2
+         WHERE tracking_id = $1`, [values[0], reason]
+      );
+      const remaining = await client.query("SELECT count(*)::int AS count FROM deliveries WHERE run_id = $1 AND status <> 'Cancelled'", [order.run_id]);
+      if (Number(remaining.rows[0].count) === 0) {
+        await client.query("UPDATE runs SET rider_id = NULL, status = 'Open', rider_assignment_source = 'manual' WHERE id = $1 AND status IN ('Open', 'Assigned')", [order.run_id]);
+      }
+      await client.query('COMMIT');
+      return sendJson(res, 200, { closed: true, trackingId: values[0] });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw mapDbError(error);
+    } finally {
+      client.release();
+    }
+  }
+
   if (method === 'PATCH' && orderStatusMatch) {
     requireSameOrigin(req);
     const user = await requireUser(req, ['admin', 'rider']);

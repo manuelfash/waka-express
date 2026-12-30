@@ -385,6 +385,8 @@ body.customer-mode .sidebar{background:#0A1530}
 .mobile-parcel-actions .primary-button,.mobile-parcel-actions .secondary-button{width:100%;min-height:44px;font-size:10px;padding:0 8px}
 .mobile-parcel-note{grid-column:1/-1;color:#788397;font-size:10px;line-height:1.45}
 .mobile-parcel-note.completed{color:#328053}
+.status-cancelled{background:#f1f2f5;color:#697386}
+.close-order-button{margin-left:5px}
 @media(max-width:760px){
   .rider-directory{grid-template-columns:1fr}
   .rider-summary-counts{width:100%;justify-content:space-between;gap:8px}

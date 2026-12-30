@@ -202,7 +202,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
   item TEXT NOT NULL CHECK (length(trim(item)) BETWEEN 1 AND 180),
   size TEXT NOT NULL CHECK (size IN ('Small', 'Medium', 'Large')),
   fee INTEGER NOT NULL CHECK (fee >= 0),
-  status TEXT NOT NULL CHECK (status IN ('Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off', 'At dispatch hub', 'Rider assigned', 'Picked up', 'In transit', 'Delivered')),
+  status TEXT NOT NULL CHECK (status IN ('Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off', 'At dispatch hub', 'Rider assigned', 'Picked up', 'In transit', 'Delivered', 'Cancelled')),
+  closed_at TIMESTAMPTZ,
+  close_reason TEXT,
   payment_status TEXT NOT NULL DEFAULT 'Pending' CHECK (payment_status IN ('Pending', 'Paid')),
   payer TEXT NOT NULL CHECK (payer IN ('business', 'recipient')),
   created_via TEXT NOT NULL DEFAULT 'app',
@@ -225,6 +227,10 @@ CREATE INDEX IF NOT EXISTS deliveries_run_id_idx ON deliveries (run_id);
 CREATE INDEX IF NOT EXISTS deliveries_store_created_idx ON deliveries (store_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS deliveries_rider_status_idx ON deliveries (rider_id, status);
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS ride_credit_used BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS close_reason TEXT;
+ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS deliveries_status_check;
+ALTER TABLE deliveries ADD CONSTRAINT deliveries_status_check CHECK (status IN ('Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off', 'At dispatch hub', 'Rider assigned', 'Picked up', 'In transit', 'Delivered', 'Cancelled'));
 
 CREATE TABLE IF NOT EXISTS payment_transactions (
   reference TEXT PRIMARY KEY,

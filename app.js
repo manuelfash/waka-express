@@ -459,6 +459,8 @@
         ? runRiderPicker(order)
         : `<button type="button" class="text-button" data-assign-run="${escapeHtml(order.runId)}">Assign in Runs →</button>`
       : '<span>Not assigned</span>';
+    const closeAction = currentUser?.role === 'admin' && !['Cancelled', 'Delivered', 'Picked up', 'In transit'].includes(order.status)
+      ? `<button class="text-button close-order-button" data-close-order="${escapeHtml(order.id)}">Close</button>` : '';
     return `<tr>
       <td><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">${escapeHtml(order.item)}</span></td>
       <td><span class="store-cell"><span class="store-mark ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><span class="store-name">${escapeHtml(store.name)}</span></span></td>
@@ -469,7 +471,7 @@
       <td><span class="fee-cell">${formatMoney(order.fee)}</span></td>
       <td>${order.payer === 'recipient' ? '<span class="payment-pending-button">Pay on receipt</span>' : order.paymentStatus === 'Paid' ? '<span class="payment-badge">Paid</span>' : '<span class="payment-pending-button">Payment pending</span>'}</td>
       <td>${badge(order.status)}</td>
-      <td><button class="row-menu" data-update-status="${escapeHtml(order.id)}" aria-label="${statusAction(order.status)}" title="${statusAction(order.status)}" ${canAdminUpdate(order) ? '' : 'disabled'}>···</button></td>
+      <td><button class="row-menu" data-update-status="${escapeHtml(order.id)}" aria-label="${statusAction(order.status)}" title="${statusAction(order.status)}" ${canAdminUpdate(order) ? '' : 'disabled'}>···</button>${closeAction}</td>
     </tr>`;
   }
 
@@ -489,7 +491,10 @@
       : order.status === 'Delivered'
       ? '<span class="mobile-parcel-note completed">Delivery complete</span>'
       : '<span class="mobile-parcel-note">Payment must be verified before dispatch</span>';
-    return `<article class="mobile-parcel-card"><div class="mobile-parcel-top"><div><strong>${escapeHtml(order.id)}${order.createdVia === 'whatsapp' ? '<small class="source-pill">WhatsApp</small>' : ''}</strong><span>${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="mobile-parcel-business"><span class="store-mark ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong></div>    <div class="mobile-parcel-details"><div><small>DESTINATION</small><span>${escapeHtml(order.address || order.zone)}</span></div>${includeRecipient ? `<div><small>RECIPIENT</small><span>${escapeHtml(order.recipient)} · <a href="tel:${escapeHtml(phone)}">${escapeHtml(order.phone)}</a></span></div>` : ''}<div><small>ROUTE RUN</small><span>${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span></div><div><small>ASSIGNED RIDER</small><span>${escapeHtml(order.riderName || 'Not assigned')}</span></div><div><small>FEE · PAYMENT</small><span>${formatMoney(order.fee)} · ${payment}</span></div></div><div class="mobile-parcel-actions">${statusControl}</div></article>`;
+    const canClose = !['Cancelled', 'Delivered', 'Picked up', 'In transit'].includes(order.status)
+      && (currentUser?.role === 'admin' || currentUser?.role === 'customer' && ['Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off'].includes(order.status));
+    const closeButton = canClose ? `<button type="button" class="secondary-button" data-close-order="${escapeHtml(order.id)}">Close booking</button>` : '';
+    return `<article class="mobile-parcel-card"><div class="mobile-parcel-top"><div><strong>${escapeHtml(order.id)}${order.createdVia === 'whatsapp' ? '<small class="source-pill">WhatsApp</small>' : ''}</strong><span>${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="mobile-parcel-business"><span class="store-mark ${escapeHtml(store.color)}">${escapeHtml(store.short)}</span><strong>${escapeHtml(store.name)}</strong></div><div class="mobile-parcel-details"><div><small>DESTINATION</small><span>${escapeHtml(order.address || order.zone)}</span></div>${includeRecipient ? `<div><small>RECIPIENT</small><span>${escapeHtml(order.recipient)} · <a href="tel:${escapeHtml(phone)}">${escapeHtml(order.phone)}</a></span></div>` : ''}<div><small>ROUTE RUN</small><span>${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span></div><div><small>ASSIGNED RIDER</small><span>${escapeHtml(order.riderName || 'Not assigned')}</span></div><div><small>FEE · PAYMENT</small><span>${formatMoney(order.fee)} · ${payment}</span></div></div><div class="mobile-parcel-actions">${statusControl}${closeButton}</div></article>`;
   }
 
   function runCard(run) {
@@ -651,8 +656,10 @@
         ? 'Rider pickup will be assigned to the selected run'
         : `${order.riderName || 'Assigned rider'} · ${order.riderLocation || 'Location unavailable'}`;
       const paymentNote = order.rideCreditUsed ? 'Admin ride credit used' : order.subscriptionId ? 'Monthly ride used' : order.payer === 'recipient' ? `${order.recipientPaymentCollected ? 'Collected' : 'Pay on receipt'} · ${formatMoney(order.fee)}` : order.paymentStatus === 'Paid' ? `Paid · ${formatMoney(order.fee)}` : `Payment pending · ${formatMoney(order.fee)}`;
-      const payAction = order.payer === 'business' && order.paymentStatus !== 'Paid' ? `<button class="secondary-button" type="button" data-pay-order="${escapeHtml(order.id)}">Pay now · ${formatMoney(order.fee)}</button>` : '';
-      return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div>${pinShare(order)}</article>`;
+      const payAction = order.status !== 'Cancelled' && order.payer === 'business' && order.paymentStatus !== 'Paid' ? `<button class="secondary-button" type="button" data-pay-order="${escapeHtml(order.id)}">Pay now · ${formatMoney(order.fee)}</button>` : '';
+      const canClose = ['Scheduled', 'Awaiting pickup', 'Awaiting hub drop-off'].includes(order.status);
+      const closeAction = canClose ? `<button type="button" class="text-button" data-close-order="${escapeHtml(order.id)}">Close booking</button>` : '';
+      return `<article class="customer-order-card"><div class="customer-order-main"><div><span class="parcel-id">${escapeHtml(order.id)}</span><span class="parcel-item">To ${escapeHtml(order.recipient)} · ${escapeHtml(order.item)}</span></div>${badge(order.status)}</div><div class="customer-order-details"><span>⌖ ${escapeHtml(formatServiceDate(order.serviceDate))} · ${escapeHtml(order.zone)} · ${escapeHtml(order.time)}</span><span>${escapeHtml(paymentNote)}</span>${payAction}${closeAction}</div><div class="customer-order-rider"><span>⌖</span><span>${escapeHtml(riderNote)}</span></div>${pinShare(order)}</article>`;
     }).join('') : '<div class="route-empty">No bookings on this business account yet. Book a pickup above to get started.</div>';
   }
 
@@ -763,6 +770,7 @@
     $('#countPickedUp').textContent = orders.filter(order => order.status === 'Picked up').length;
     $('#countTransit').textContent = orders.filter(order => order.status === 'In transit').length;
     $('#countDelivered').textContent = orders.filter(order => order.status === 'Delivered').length;
+    $('#countCancelled').textContent = orders.filter(order => order.status === 'Cancelled').length;
   }
 
   function renderRunDetails(run) {
@@ -1410,6 +1418,24 @@
     }
   }
 
+  async function closeStaleOrder(orderId) {
+    const order = orders.find(item => item.id === orderId);
+    if (!order) return;
+    const defaultReason = order.paymentStatus !== 'Paid' && order.payer === 'business'
+      ? 'Payment was not completed.' : 'Booking closed by request.';
+    const reason = window.prompt('Why are you closing this booking?', defaultReason);
+    if (reason === null) return;
+    try {
+      await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/close`, {
+        method: 'POST', body: JSON.stringify({ reason: reason.trim() || defaultReason })
+      });
+      if (!await refreshState(false)) throw new Error('Booking closed, but the list could not be refreshed.');
+      showToast(`${orderId} closed and kept in history.`);
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
   async function verifyPaystackReturn() {
     const params = new URLSearchParams(window.location.search);
     const subscriptionReference = params.get('subscription_reference');
@@ -1491,6 +1517,8 @@
   }
 
   document.addEventListener('click', event => {
+    const closeOrder = event.target.closest('[data-close-order]');
+    if (closeOrder) { void closeStaleOrder(closeOrder.dataset.closeOrder); return; }
     const button = event.target.closest('[data-share-pin]');
     if (button) sharePin(button.dataset.sharePin);
   });
