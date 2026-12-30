@@ -644,7 +644,7 @@
     const accountOrders = [...orders].filter(order => order.storeId === selectedStore).sort((a, b) => b.createdAt - a.createdAt);
     $('#customerBookings').innerHTML = accountOrders.length ? accountOrders.map(order => {
       const riderNote = order.status === 'Awaiting hub drop-off'
-        ? 'Drop your parcel at the Wakatrón dispatch hub'
+        ? 'Drop your parcel at the FastDropp dispatch hub'
         : order.status === 'At dispatch hub'
         ? 'Received at hub · awaiting the scheduled run'
         : order.status === 'Awaiting pickup' || order.status === 'Scheduled'
@@ -663,7 +663,7 @@
       || `${subscriptionHistory[0]?.status === 'Expired' ? 'Your last plan expired.' : subscriptionHistory[0]?.status === 'Used up' ? 'Your last plan is used up.' : 'No active plan yet.'} Pay per delivery or choose a plan below.`;
     const planText = `<div class="ride-balance"><span>AVAILABLE RIDES</span><strong>${totalRides}</strong><small>${rideNote}</small></div>`;
     $('#ridePlanPanel').innerHTML = `<div class="ride-plan-heading"><div><p class="eyebrow">BUSINESS DELIVERY PLANS</p><h2>Choose the plan that fits your shop.</h2><p>One accepted booking uses one ride. Plan rides cover that booking’s delivery fee.</p></div>${planText}</div><div class="ride-plan-cards">${subscriptionPlans.filter(plan => plan.active).map(plan => `<article class="ride-plan-card ${rideSubscription?.rideCount === plan.rideCount ? 'current' : ''}"><span class="ride-plan-count">${escapeHtml(plan.name)} · ${plan.rideCount} rides</span><strong>${formatMoney(plan.price)}</strong><small>${formatMoney(Math.round(plan.price / plan.rideCount))} per ride · valid for 30 days</small><button type="button" class="secondary-button" data-buy-ride-plan="${plan.rideCount}" ${rideSubscription ? 'disabled' : ''}>${rideSubscription ? 'Use your current rides first' : 'Choose this plan'} <span>→</span></button></article>`).join('')}</div><p class="ride-plan-footnote">No automatic renewal. When your rides run out, you can buy another plan or pay the regular delivery price at booking.</p>`;
-    $('#subscriptionHistory').innerHTML = subscriptionHistory.length ? subscriptionHistory.map(plan => `<article class="subscription-history-card"><div><strong>${escapeHtml(plan.planName)} · ${plan.rideCount} rides</strong><small>${plan.source === 'admin' ? 'Assigned by Waka Express' : 'Purchased'} ${new Date(plan.purchasedAt).toLocaleDateString('en-NG')} · expires ${new Date(plan.expiresAt).toLocaleDateString('en-NG')}</small></div><div><span class="subscription-history-status ${plan.status.toLowerCase().replace(' ', '-')}">${escapeHtml(plan.status)}</span><small>${plan.ridesRemaining} rides left · ${formatMoney(plan.amountPaid)} paid</small></div></article>`).join('') : '<div class="route-empty">No ride plans purchased yet. Choose a plan above to get started.</div>';
+    $('#subscriptionHistory').innerHTML = subscriptionHistory.length ? subscriptionHistory.map(plan => `<article class="subscription-history-card"><div><strong>${escapeHtml(plan.planName)} · ${plan.rideCount} rides</strong><small>${plan.source === 'admin' ? 'Assigned by FastDropp' : 'Purchased'} ${new Date(plan.purchasedAt).toLocaleDateString('en-NG')} · expires ${new Date(plan.expiresAt).toLocaleDateString('en-NG')}</small></div><div><span class="subscription-history-status ${plan.status.toLowerCase().replace(' ', '-')}">${escapeHtml(plan.status)}</span><small>${plan.ridesRemaining} rides left · ${formatMoney(plan.amountPaid)} paid</small></div></article>`).join('') : '<div class="route-empty">No ride plans purchased yet. Choose a plan above to get started.</div>';
     $('#subscriptionPendingSection').classList.toggle('hidden', !pendingPlanPayments.length);
     $('#pendingSubscriptionPayments').innerHTML = pendingPlanPayments.map(payment => `<article class="subscription-history-card"><div><strong>${escapeHtml(payment.planName)} · ${payment.rideCount} rides</strong><small>Started ${new Date(payment.createdAt).toLocaleString('en-NG')} · ${formatMoney(payment.amount)}</small></div><button type="button" class="secondary-button" data-verify-plan-payment="${escapeHtml(payment.reference)}">Check payment</button></article>`).join('');
   }
@@ -716,11 +716,11 @@
     const upcomingRuns = runs
       .filter(run => run.riderId === riderId && !run.orders.length && run.status !== 'Completed' && run.serviceDate > today)
       .sort((a, b) => a.serviceDate.localeCompare(b.serviceDate) || timeOrder(a.time) - timeOrder(b.time));
-    $('#riderAppSummary').innerHTML = `<div><span class="rider-summary-count">${assigned.length}</span><span><strong>${assigned.length === 1 ? 'active stop' : 'active stops'}</strong><small>Assigned by Wakatrón dispatch</small></span></div>`;
+    $('#riderAppSummary').innerHTML = `<div><span class="rider-summary-count">${assigned.length}</span><span><strong>${assigned.length === 1 ? 'active stop' : 'active stops'}</strong><small>Assigned by FastDropp dispatch</small></span></div>`;
     $('#riderAppJobs').innerHTML = assigned.length ? assigned.map((order, index) => {
       const store = storeFor(order.storeId);
       const pickup = order.pickupAddress || `${store.name} · Computer Village, Ikeja`;
-      const pickupName = order.pickupMethod === 'Self drop-off' ? 'WAKA EXPRESS DISPATCH HUB' : store.name;
+      const pickupName = order.pickupMethod === 'Self drop-off' ? 'FASTDROPP DISPATCH HUB' : store.name;
       const phone = String(order.phone || '').replace(/[^\d+]/g, '');
       const buttonText = paymentSatisfied(order)
         ? ({ 'Rider assigned': 'Mark picked up', 'Picked up': 'Start delivery', 'In transit': order.payer === 'recipient' ? `Confirm ${formatMoney(order.fee)} received & deliver` : 'Mark delivered' })[order.status]
@@ -1476,7 +1476,7 @@
   async function sharePin(id) {
     const order = orders.find(item => item.id === id);
     if (!order?.deliveryPin) return;
-    const text = `Your Waka Express parcel ${order.id}: delivery PIN ${order.deliveryPin}. Give it to the rider only after you receive the parcel.`;
+    const text = `Your FastDropp parcel ${order.id}: delivery PIN ${order.deliveryPin}. Give it to the rider only after you receive the parcel.`;
     const nativeShare = window.Capacitor?.isPluginAvailable?.('Share') ? window.Capacitor.Plugins.Share : null;
     try {
       if (nativeShare) await nativeShare.share({ text });
@@ -1926,7 +1926,7 @@
       document.getElementById(button.dataset.mobileScroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    showToast('Dispatch support is ready to help. Ask your Wakatrón team lead.');
+    showToast('Dispatch support is ready to help. Ask your FastDropp team lead.');
   });
   $('#mobileMoreMenu').addEventListener('click', event => {
     const button = event.target.closest('[data-mobile-view]');
@@ -1938,7 +1938,7 @@
       renderMobileNav(currentView);
     }
   });
-  $('#helpBtn').addEventListener('click', () => showToast('Dispatch support is ready to help. Ask your Wakatrón team lead.'));
+  $('#helpBtn').addEventListener('click', () => showToast('Dispatch support is ready to help. Ask your FastDropp team lead.'));
   $('#notificationBtn').addEventListener('click', () => showToast('You’re all caught up on dispatch updates.'));
   $('#inviteStore').addEventListener('click', openStoreModal);
   window.addEventListener('focus', () => {

@@ -1,6 +1,6 @@
 {
   "appId": "com.wakaexpress.app",
-  "appName": "Waka Express",
+  "appName": "FastDropp",
   "webDir": "www",
   "server": {
     "url": "https://waka-express.onrender.com",
