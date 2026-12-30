@@ -403,8 +403,9 @@
     $('#topAvatar').textContent = initials(user.name).slice(0, 1) || 'W';
     const admin = user.role === 'admin';
     $$('[data-view]').forEach(item => {
-      const customerView = ['customer', 'subscription'].includes(item.dataset.view);
-      const allowed = item.dataset.view === user.role || (user.role === 'customer' && item.dataset.view === 'subscription');
+      const customerViews = ['customer', 'customer-orders', 'subscription', 'customer-profile'];
+      const customerView = customerViews.includes(item.dataset.view);
+      const allowed = item.dataset.view === user.role || (user.role === 'customer' && customerView);
       item.classList.toggle('hidden', admin ? customerView : !allowed);
     });
     $$('.admin-only').forEach(item => item.classList.toggle('hidden', !admin));
@@ -575,6 +576,7 @@
 
   function populateCustomerAccounts() {
     const select = $('#customerBookingForm [name="store"]');
+    $('#bookingBusinessAccountField').classList.toggle('hidden', currentUser?.role === 'customer');
     const previous = select.value;
     select.innerHTML = stores.map(store => `<option value="${escapeHtml(store.id)}">${escapeHtml(store.name)}</option>`).join('');
     select.disabled = currentUser?.role === 'customer';
@@ -628,6 +630,7 @@
   }
 
   const bookingStepTitles = ['Who’s receiving this parcel?', 'Where and when should it arrive?', 'What are we sending?'];
+  const bookingStepLabels = ['DETAILS', 'DESTINATION', 'PARCEL & PAYMENT'];
   function setBookingStep(index) {
     bookingStep = Math.max(0, Math.min(2, index));
     $$('.booking-step-panel').forEach((panel, panelIndex) => {
@@ -635,12 +638,13 @@
       panel.classList.toggle('active', active);
       panel.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 3`;
+    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 3 · ${bookingStepLabels[bookingStep]}`;
     $('#bookingProgressTitle').textContent = bookingStepTitles[bookingStep];
     $('#bookingProgressBar').style.width = `${((bookingStep + 1) / 3) * 100}%`;
     $('#bookingBack').classList.toggle('hidden', bookingStep === 0);
     $('#bookingNext').classList.toggle('hidden', bookingStep === 2);
     $('#customerSubmitButton').classList.toggle('mobile-final-submit', bookingStep === 2);
+    $('#customerBookingForm').classList.toggle('review-step', bookingStep === 2);
   }
 
   function setBusinessSignupMode(enabled) {
@@ -756,6 +760,23 @@
     }).join('') : customerOrderTab === 'previous'
       ? '<div class="customer-orders-empty"><span>✓</span><strong>No previous orders yet</strong><p>Completed and cancelled deliveries will show up here.</p></div>'
       : '<div class="customer-orders-empty"><span>↗</span><strong>No active deliveries</strong><p>Your new bookings and live delivery updates will appear here.</p><button type="button" class="secondary-button" data-customer-book>Book a delivery</button></div>';
+  }
+
+  function renderCustomerProfile() {
+    if (currentUser?.role !== 'customer') return;
+    const store = stores.find(item => item.id === currentUser.storeId);
+    if (!store) return;
+    $('#profileBusinessMark').textContent = initials(store.name).slice(0, 1) || 'B';
+    $('#profileBusinessHeading').textContent = store.name;
+    $('#profileAccountEmail').textContent = currentUser.email;
+    $('#profileAccountEmailDetail').textContent = currentUser.email;
+    const form = $('#customerProfileForm');
+    if (form.dataset.profileStoreId !== store.id || form.dataset.profileDirty !== 'true') {
+      form.elements.businessName.value = store.name;
+      form.elements.whatsappPhone.value = store.whatsappPhone ? `+${store.whatsappPhone}` : '';
+      form.dataset.profileStoreId = store.id;
+      form.dataset.profileDirty = 'false';
+    }
   }
 
   function setCustomerOrderTab(tab, scrollToOrders = false) {
@@ -1049,16 +1070,16 @@
     }
   }
 
-  function render() { populateCustomerAccounts(); populateServiceAreaOptions(); populateRiderOptions(); syncDailyRouteOptions($('#customerBookingForm')); syncDailyRouteOptions($('#deliveryForm')); renderOverview(); renderDeliveries(); renderRoutes(); renderStores(); renderServiceAreas(); renderWeeklyAssignments(); renderSubscriptionPlanEditor(); renderAdminSubscriptions(); renderRidePlanPanel(); updatePayerForm(); renderRiderDirectory(); renderCustomerBookings(); renderRiderApp(); }
+  function render() { populateCustomerAccounts(); populateServiceAreaOptions(); populateRiderOptions(); syncDailyRouteOptions($('#customerBookingForm')); syncDailyRouteOptions($('#deliveryForm')); renderOverview(); renderDeliveries(); renderRoutes(); renderStores(); renderServiceAreas(); renderWeeklyAssignments(); renderSubscriptionPlanEditor(); renderAdminSubscriptions(); renderRidePlanPanel(); updatePayerForm(); renderRiderDirectory(); renderCustomerBookings(); renderCustomerProfile(); renderRiderApp(); }
 
   function renderMobileNav(name) {
     const isAdmin = currentUser?.role === 'admin';
-    const items = name === 'customer' || name === 'subscription'
+    const items = ['customer', 'customer-orders', 'subscription', 'customer-profile'].includes(name)
       ? [
-          { label: 'Book', icon: '+', scroll: 'customerBookingForm', active: 'book' },
+          { label: 'Book', icon: '+', view: 'customer', active: 'book' },
+          { label: 'Track', icon: '⌖', view: 'customer-orders', active: 'track' },
           { label: 'My plan', icon: '◷', view: 'subscription', active: 'plan' },
-          { label: 'Track', icon: '⌖', scroll: 'customerBookingsSection', active: 'track' },
-          { label: 'Help', icon: '?', help: true, active: 'help' }
+          { label: 'Profile', icon: '♙', view: 'customer-profile', active: 'profile' }
         ]
       : name === 'rider'
       ? [
@@ -1082,7 +1103,7 @@
       { label: 'Subscriptions', view: 'admin-subscriptions', icon: '▤' }
     ];
     const inAdminMore = isAdmin && adminMoreViews.some(item => item.view === name);
-    const selected = name === 'customer' ? 'book' : name === 'subscription' ? 'plan' : name === 'rider' ? 'run' : inAdminMore ? 'more' : name;
+    const selected = name === 'customer' ? 'book' : name === 'customer-orders' ? 'track' : name === 'subscription' ? 'plan' : name === 'customer-profile' ? 'profile' : name === 'rider' ? 'run' : inAdminMore ? 'more' : name;
     $('#mobileBottomNav').innerHTML = items.map(item => {
       const action = item.more ? 'data-mobile-more' : item.view ? `data-mobile-view="${item.view}"` : item.scroll ? `data-mobile-scroll="${item.scroll}"` : 'data-mobile-help';
       const active = item.active === selected;
@@ -1096,17 +1117,21 @@
 
   function showView(name, scrollToTop = true) {
     const roleDefault = currentUser?.role === 'customer' ? 'customer' : currentUser?.role === 'rider' ? 'rider' : 'overview';
-    const allowedViews = currentUser?.role === 'admin' ? ['overview', 'deliveries', 'routes', 'service-areas', 'riders', 'stores', 'subscription-plans', 'admin-subscriptions'] : currentUser?.role === 'customer' ? ['customer', 'subscription'] : [roleDefault];
+    const allowedViews = currentUser?.role === 'admin' ? ['overview', 'deliveries', 'routes', 'service-areas', 'riders', 'stores', 'subscription-plans', 'admin-subscriptions'] : currentUser?.role === 'customer' ? ['customer', 'customer-orders', 'subscription', 'customer-profile'] : [roleDefault];
     if (!allowedViews.includes(name)) name = roleDefault;
     currentView = name;
+    if (name === 'customer-orders') {
+      customerOrderTab = 'active';
+      renderCustomerBookings();
+    }
     mobileMoreOpen = false;
     $$('.view').forEach(view => view.classList.toggle('active', view.id === `view-${name}`));
     $$('.nav-item').forEach(item => item.classList.toggle('active', item.dataset.view === name));
-    const title = ({ overview: 'Overview', deliveries: 'Deliveries', routes: 'Runs', 'service-areas': 'Service areas', riders: 'Riders', stores: 'Business customers', customer: 'Business portal', subscription: 'My plan', 'subscription-plans': 'Subscription plans', 'admin-subscriptions': 'Subscriptions', rider: 'Rider app' })[name] || 'Overview';
+    const title = ({ overview: 'Overview', deliveries: 'Deliveries', routes: 'Runs', 'service-areas': 'Service areas', riders: 'Riders', stores: 'Business customers', customer: 'Book delivery', 'customer-orders': 'My orders', subscription: 'My plan', 'customer-profile': 'Business profile', 'subscription-plans': 'Subscription plans', 'admin-subscriptions': 'Subscriptions', rider: 'Rider app' })[name] || 'Overview';
     $('#crumbTitle').textContent = title;
-    const externalRole = name === 'customer' || name === 'subscription' || name === 'rider';
+    const externalRole = ['customer', 'customer-orders', 'subscription', 'customer-profile', 'rider'].includes(name);
     document.body.classList.toggle('customer-mode', externalRole);
-    $('#brandModeLabel').textContent = name === 'customer' || name === 'subscription' ? 'BUSINESS PORTAL' : name === 'rider' ? 'RIDER APP' : 'DISPATCH ADMIN';
+    $('#brandModeLabel').textContent = ['customer', 'customer-orders', 'subscription', 'customer-profile'].includes(name) ? 'BUSINESS PORTAL' : name === 'rider' ? 'RIDER APP' : 'DISPATCH ADMIN';
     $('#sidebar').classList.remove('open');
     renderMobileNav(name);
     if (scrollToTop) window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1498,11 +1523,8 @@
         window.location.assign(checkout.authorizationUrl);
         return;
       }
-      showView('customer', false);
       setCustomerOrderTab('active');
-      const trackButton = $('#mobileBottomNav [data-mobile-scroll="customerBookingsSection"]');
-      $$('.mobile-nav-item').forEach(item => item.classList.toggle('active', item === trackButton));
-      $('#customerBookingsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      showView('customer-orders', false);
       showToast(order.rideCreditUsed ? `${order.id} booked · one admin ride credit used` : order.paymentStatus === 'Paid' ? `${order.id} booked · one monthly ride used` : `${order.id} booked · recipient pays on receipt`);
     } catch (error) {
       showToast(error.message);
@@ -2100,6 +2122,33 @@
     button.disabled = true;
     try { await refreshState(false); }
     finally { button.disabled = false; }
+  });
+  $('#customerProfileForm').addEventListener('input', event => {
+    if (event.target.matches('input')) event.currentTarget.dataset.profileDirty = 'true';
+  });
+  $('#customerProfileForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const { store, name } = await apiRequest('/api/customer/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ businessName: form.elements.businessName.value.trim(), whatsappPhone: form.elements.whatsappPhone.value.trim() })
+      });
+      const previous = stores.find(item => item.id === store.id);
+      stores = stores.map(item => item.id === store.id ? { ...item, ...store, accountEmail: previous?.accountEmail || currentUser.email, rideCredits: previous?.rideCredits || 0 } : item);
+      currentUser.name = name;
+      $('#sidebarUserName').textContent = name;
+      $('#topAvatar').textContent = initials(name).slice(0, 1) || 'W';
+      form.dataset.profileDirty = 'false';
+      renderCustomerProfile();
+      showToast('Business profile updated.');
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+    }
   });
   $('#helpBtn').addEventListener('click', () => showToast('Dispatch support is ready to help. Ask your FastDropp team lead.'));
   $('#notificationBtn').addEventListener('click', () => showToast('You’re all caught up on dispatch updates.'));

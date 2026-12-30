@@ -1925,6 +1925,34 @@ async function handleApi(req, res, url) {
   }
 
   const storeMatch = pathname.match(/^\/api\/stores\/([^/]+)$/);
+  if (method === 'PATCH' && pathname === '/api/customer/profile') {
+    requireSameOrigin(req);
+    const user = await requireUser(req, ['customer']);
+    const body = await readJson(req);
+    const businessName = requiredText(body.businessName, 'Business name', 120);
+    assert(businessName.length >= 2, 'Business name must contain at least 2 characters.');
+    const rawPhone = String(body.whatsappPhone || '').trim();
+    const whatsappPhone = normalizeWhatsAppPhone(rawPhone);
+    assert(!rawPhone || (whatsappPhone.length >= 10 && whatsappPhone.length <= 15), 'Enter a valid phone number with country code.');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const storeResult = await client.query(
+        'UPDATE stores SET name = $2, short = $3, whatsapp_phone = $4 WHERE id = $1 RETURNING *',
+        [user.store_id, businessName, initials(businessName).slice(0, 3) || 'BC', whatsappPhone]
+      );
+      if (!storeResult.rowCount) throw new HttpError(404, 'business_not_found', 'Your business profile could not be found.');
+      await client.query('UPDATE users SET full_name = $2 WHERE id = $1', [user.id, businessName]);
+      await client.query('COMMIT');
+      return sendJson(res, 200, { store: mapStore(storeResult.rows[0]), name: businessName });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw mapDbError(error);
+    } finally {
+      client.release();
+    }
+  }
+
   if (method === 'PATCH' && storeMatch) {
     requireSameOrigin(req);
     await requireUser(req, ['admin']);

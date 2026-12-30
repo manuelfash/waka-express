@@ -73,8 +73,10 @@
         </a>
         <div class="workspace-label">WORKSPACE</div>
         <nav class="main-nav" aria-label="Main navigation">
-          <button class="nav-item hidden" data-view="customer"><span class="nav-icon">＋</span><span>Book & track</span></button>
+          <button class="nav-item hidden" data-view="customer"><span class="nav-icon">＋</span><span>Book delivery</span></button>
+          <button class="nav-item hidden" data-view="customer-orders"><span class="nav-icon">⌖</span><span>My orders</span></button>
           <button class="nav-item hidden" data-view="subscription"><span class="nav-icon">◷</span><span>My plan</span></button>
+          <button class="nav-item hidden" data-view="customer-profile"><span class="nav-icon">♙</span><span>Business profile</span></button>
           <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span><span>Overview</span></button>
           <button class="nav-item" data-view="deliveries"><span class="nav-icon">▤</span><span>Deliveries</span><span class="nav-count" id="deliveryNavCount">0</span></button>
           <button class="nav-item" data-view="routes"><span class="nav-icon">↗</span><span>Runs</span></button>
@@ -99,14 +101,14 @@
 
         <div class="page-wrap">
           <section class="view active" id="view-customer">
-            <div class="page-heading"><div><p class="eyebrow">FASTDROPP <span class="eyebrow-dot">•</span> BUSINESS CUSTOMER PORTAL</p><h1>Send a parcel. We’ll take it from here.</h1><p class="subtitle">Choose the closest route, delivery date, and departure, then follow the parcel to drop-off.</p></div><div class="demo-label">PAYMENT SETUP PENDING</div></div>
+            <div class="page-heading"><div><p class="eyebrow">FASTDROPP <span class="eyebrow-dot">•</span> BUSINESS CUSTOMER PORTAL</p><h1>Book a delivery</h1><p class="subtitle">A few details and we’ll get your parcel moving.</p></div></div>
             <div class="customer-layout">
               <form class="booking-card" id="customerBookingForm">
                 <div class="booking-card-head"><div><span class="step-number">01</span><div><h2>Book a pickup</h2><p>Tell us about the parcel and where it’s going.</p></div></div><span class="booking-lock">🔒 Secure booking</span></div>
                 <div class="booking-motion-strip" aria-hidden="true"><span class="booking-motion-box">▤</span><i></i><span class="booking-motion-bike">↗</span><i></i><span class="booking-motion-pin">⌖</span><div><strong>One smooth delivery</strong><small>Tell us the details, we’ll handle the ride.</small></div></div>
-                <div class="booking-mobile-progress" aria-live="polite"><span class="booking-progress-count" id="bookingProgressCount">STEP 1 OF 3</span><strong id="bookingProgressTitle">Who’s receiving this parcel?</strong><div class="booking-progress-track"><i id="bookingProgressBar"></i></div></div>
+                <div class="booking-mobile-progress" aria-live="polite"><span class="booking-progress-count" id="bookingProgressCount">STEP 1 OF 3 · DETAILS</span><strong id="bookingProgressTitle">Who’s receiving this parcel?</strong><div class="booking-progress-track"><i id="bookingProgressBar"></i></div></div>
                 <div class="form-grid">
-                  <label class="field full"><span>Your business account</span><select name="store" required></select></label>
+                  <label class="field full hidden" id="bookingBusinessAccountField"><span>Your business account</span><select name="store" required></select></label>
                   <section class="booking-step-panel active" data-booking-step="0" aria-label="Recipient and pickup">
                   <label class="field full"><span>How should the parcel be handed to the rider?</span><select name="pickupMethod" required><option value="Rider pickup">Rider picks up from my store</option><option value="Self drop-off">I’ll drop it at the dispatch hub</option></select></label>
                   <label class="field"><span>Recipient name</span><input name="recipient" required placeholder="Person receiving the parcel" /></label>
@@ -135,8 +137,12 @@
                 <article class="customer-support"><span>✳</span><div><strong>Need help with a booking?</strong><p>Our FastDropp dispatch team can help.</p></div></article>
               </aside>
             </div>
+          </section>
+
+          <section class="view" id="view-customer-orders">
+            <div class="page-heading customer-orders-page-heading"><div><p class="eyebrow">BUSINESS CUSTOMER PORTAL <span class="eyebrow-dot">•</span> DELIVERY ACTIVITY</p><h1>Your orders</h1><p class="subtitle">Track your deliveries and review previous orders.</p></div><button type="button" class="primary-button" data-go="customer">＋ Book a delivery</button></div>
             <section class="customer-orders-section" id="customerBookingsSection" aria-labelledby="customerOrdersTitle">
-              <div class="customer-orders-heading"><div><p class="eyebrow">DELIVERY ACTIVITY</p><h2 id="customerOrdersTitle">Your orders</h2><p>Follow active deliveries or check an earlier order.</p></div><button class="text-button customer-orders-refresh" id="customerOrdersRefresh" type="button">↻ Refresh</button></div>
+              <div class="customer-orders-heading"><div><h2 id="customerOrdersTitle">Delivery activity</h2><p>Live status, rider updates, and delivery PINs.</p></div><button class="text-button customer-orders-refresh" id="customerOrdersRefresh" type="button">↻ Refresh</button></div>
               <div class="customer-orders-tabs" role="tablist" aria-label="Your orders">
                 <button type="button" class="customer-orders-tab active" id="activeOrdersTab" role="tab" aria-selected="true" aria-controls="customerBookings" data-customer-order-tab="active">Active orders <span id="activeOrderCount">0</span></button>
                 <button type="button" class="customer-orders-tab" id="previousOrdersTab" role="tab" aria-selected="false" aria-controls="customerBookings" data-customer-order-tab="previous">Previous orders <span id="previousOrderCount">0</span></button>
@@ -150,6 +156,25 @@
             <section class="ride-plan-panel" id="ridePlanPanel" aria-label="Monthly ride plans"></section>
             <section class="subscription-pending-section hidden" id="subscriptionPendingSection"><div class="section-row"><div><h2>Waiting for payment confirmation</h2><p>Check a Paystack payment if you returned here before your rides appeared.</p></div></div><div id="pendingSubscriptionPayments" class="subscription-history-list"></div></section>
             <section class="subscription-history-section"><div class="section-row"><div><h2>Plan history</h2><p>Previous plan purchases on this business account.</p></div></div><div id="subscriptionHistory" class="subscription-history-list"></div></section>
+          </section>
+
+          <section class="view" id="view-customer-profile">
+            <div class="page-heading"><div><p class="eyebrow">BUSINESS CUSTOMER PORTAL <span class="eyebrow-dot">•</span> ACCOUNT</p><h1>Business profile</h1><p class="subtitle">Keep your business details and delivery contact up to date.</p></div></div>
+            <div class="customer-profile-layout">
+              <article class="customer-profile-card">
+                <div class="customer-profile-identity"><span class="customer-profile-mark" id="profileBusinessMark">B</span><div><strong id="profileBusinessHeading">Business account</strong><span id="profileAccountEmail"></span></div><span class="profile-active-pill"><i></i> Active</span></div>
+                <form id="customerProfileForm" class="customer-profile-form">
+                  <label class="field"><span>Business name</span><input name="businessName" required minlength="2" maxlength="120" autocomplete="organization" /></label>
+                  <label class="field"><span>WhatsApp and business contact number</span><input name="whatsappPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+234 801 234 5678" /><small>Include country code. This is used to match your business for WhatsApp ordering.</small></label>
+                  <div class="customer-profile-email"><span>Account email</span><strong id="profileAccountEmailDetail">—</strong><small>Contact FastDropp support if this sign-in email needs to change.</small></div>
+                  <button class="primary-button" type="submit">Save business details <span>→</span></button>
+                </form>
+              </article>
+              <aside class="customer-profile-aside">
+                <article class="profile-help-card"><span class="profile-help-icon">⌖</span><strong>Delivery updates</strong><p>Your orders and delivery PINs are linked to this business account.</p><button type="button" class="secondary-button" data-go="customer-orders">View my orders</button></article>
+                <article class="profile-help-card"><span class="profile-help-icon">◷</span><strong>Ride plan</strong><p>Check available rides, plan expiry, and purchase history.</p><button type="button" class="secondary-button" data-go="subscription">View my plan</button></article>
+              </aside>
+            </div>
           </section>
 
           <section class="view" id="view-rider">
