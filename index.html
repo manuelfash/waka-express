@@ -55,14 +55,14 @@
         <h1>Welcome back</h1>
         <p class="auth-copy" id="authCopy">Sign in with the account your FastDropp administrator gave you.</p>
         <div class="auth-business-name hidden" id="businessSignupFields"><label class="field"><span>Business name</span><input type="text" id="businessSignupName" maxlength="120" autocomplete="organization" placeholder="e.g. Ade’s Gadgets" /></label><p>We’ll create your business workspace and link it to your Google account.</p></div>
-        <div class="google-signin-wrap"><div id="googleSignInButton"></div><p id="googleSetupNote" class="google-setup-note hidden">Google sign up is being set up. Ask your FastDropp administrator to add the Google client ID.</p></div>
-        <div class="auth-divider"><span>or use your account</span></div>
+        <div class="google-signin-wrap hidden" id="googleSigninArea"><div id="googleSignInButton"></div></div>
+        <div class="auth-divider hidden" id="authDivider"><span>or use your account</span></div>
         <div id="passwordSigninFields"><label class="field"><span>Email address</span><input type="email" name="email" autocomplete="username" required /></label>
         <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required /></label></div>
         <p class="auth-error" id="loginError" role="alert"></p>
         <button class="primary-button" type="submit" id="loginButton">Sign in <span>→</span></button>
-        <button class="auth-mode-toggle" id="businessSignupToggle" type="button">New to FastDropp? Create a business account</button>
-        <small id="authFootnote">Business accounts can sign in with Google or the details provided by FastDropp.</small>
+        <button class="auth-mode-toggle hidden" id="businessSignupToggle" type="button">New to FastDropp? Create a business account</button>
+        <small id="authFootnote">Need a business account? Contact FastDropp.</small>
       </form>
     </section>
     <div class="app-shell hidden" id="appShell">

@@ -682,10 +682,7 @@
       const config = await apiRequest('/api/auth/config');
       googleClientId = config.googleClientId || '';
     } catch { googleClientId = ''; }
-    if (!googleClientId) {
-      $('#googleSetupNote').classList.remove('hidden');
-      return;
-    }
+    if (!googleClientId) return;
     let attempts = 0;
     const waitForGoogle = () => new Promise(resolve => {
       const timer = setInterval(() => {
@@ -696,16 +693,16 @@
         }
       }, 100);
     });
-    if (!await waitForGoogle()) {
-      $('#googleSetupNote').classList.remove('hidden');
-      $('#googleSetupNote').textContent = 'Google sign in could not load. Check your connection and refresh.';
-      return;
-    }
+    if (!await waitForGoogle()) return;
     window.google.accounts.id.initialize({ client_id: googleClientId, callback: response => void finishGoogleSignIn(response.credential) });
     window.google.accounts.id.renderButton($('#googleSignInButton'), {
       type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill',
       width: Math.min(360, Math.max(250, $('#loginForm').clientWidth - 44))
     });
+    $('#googleSigninArea').classList.remove('hidden');
+    $('#authDivider').classList.remove('hidden');
+    $('#businessSignupToggle').classList.remove('hidden');
+    $('#authFootnote').textContent = 'Business accounts can sign in with Google or the details provided by FastDropp.';
   }
 
   function updatePayerForm() {
