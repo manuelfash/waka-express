@@ -106,28 +106,30 @@
               <form class="booking-card" id="customerBookingForm">
                 <div class="booking-card-head"><div><span class="step-number">01</span><div><h2>Book a pickup</h2><p>Tell us about the parcel and where it’s going.</p></div></div><span class="booking-lock">🔒 Secure booking</span></div>
                 <div class="booking-motion-strip" aria-hidden="true"><span class="booking-motion-box">▤</span><i></i><span class="booking-motion-bike">↗</span><i></i><span class="booking-motion-pin">⌖</span><div><strong>One smooth delivery</strong><small>Tell us the details, we’ll handle the ride.</small></div></div>
-                <div class="booking-mobile-progress" aria-live="polite"><span class="booking-progress-count" id="bookingProgressCount">STEP 1 OF 3 · DETAILS</span><strong id="bookingProgressTitle">Who’s receiving this parcel?</strong><div class="booking-progress-track"><i id="bookingProgressBar"></i></div></div>
+                <div class="booking-mobile-progress" aria-live="polite"><span class="booking-progress-count" id="bookingProgressCount">STEP 1 OF 4 · RECIPIENT</span><strong id="bookingProgressTitle">Who’s receiving this parcel?</strong><div class="booking-progress-track"><i id="bookingProgressBar"></i></div></div>
                 <div class="form-grid">
                   <label class="field full hidden" id="bookingBusinessAccountField"><span>Your business account</span><select name="store" required></select></label>
-                  <section class="booking-step-panel active" data-booking-step="0" aria-label="Recipient and pickup">
-                  <label class="field full"><span>How should the parcel be handed to the rider?</span><select name="pickupMethod" required><option value="Rider pickup">Rider picks up from my store</option><option value="Self drop-off">I’ll drop it at the dispatch hub</option></select></label>
-                  <label class="field"><span>Recipient name</span><input name="recipient" required placeholder="Person receiving the parcel" /></label>
-                  <label class="field"><span>Recipient phone</span><input name="phone" required inputmode="tel" placeholder="080 1234 5678" /></label>
-                  <label class="field full" id="pickupAddressField"><span>Pickup address · your store</span><input name="pickupAddress" required placeholder="Shop name, Computer Village, Ikeja" /></label>
+                  <section class="booking-step-panel active" data-booking-step="0" aria-label="Recipient details">
+                  <label class="field"><span>Recipient name</span><input name="recipient" required autocomplete="name" placeholder="Full name" /></label>
+                  <label class="field"><span>Recipient phone number</span><input name="phone" type="tel" required inputmode="tel" autocomplete="tel" placeholder="080 1234 5678" /><small class="booking-field-hint">A number the rider can reach on delivery day.</small></label>
                   </section>
-                  <section class="booking-step-panel" data-booking-step="1" aria-label="Delivery destination">
+                  <section class="booking-step-panel" data-booking-step="1" aria-label="Pickup and destination">
+                  <label class="field"><span>Pickup method</span><select name="pickupMethod" required><option value="Rider pickup">Rider picks up from my store</option><option value="Self drop-off">I’ll drop it at the dispatch hub</option></select></label>
+                  <label class="field full" id="pickupAddressField"><span>Pickup address · your store</span><input name="pickupAddress" required placeholder="Shop name, Computer Village, Ikeja" /></label>
                   <label class="field full"><span>Drop-off address · recipient</span><input name="address" required placeholder="Street, landmark, area" /></label>
                   <label class="field"><span>Local govt / area route · closest to recipient</span><select name="zone" required></select></label>
+                  </section>
+                  <section class="booking-step-panel" data-booking-step="2" aria-label="Delivery schedule">
                   <label class="field"><span>Delivery date</span><input type="date" name="serviceDate" required /></label>
                   <label class="field"><span>Departure</span><select name="time" required></select></label>
                   </section>
-                  <section class="booking-step-panel" data-booking-step="2" aria-label="Parcel and payment">
+                  <section class="booking-step-panel" data-booking-step="3" aria-label="Parcel and payment">
                   <label class="field"><span>Parcel description</span><input name="item" required placeholder="e.g. Phone and charger" /></label>
                   <label class="field"><span>Parcel size</span><select name="size"><option value="Small">Small · fits in a bag</option><option value="Medium">Medium · shoebox size</option><option value="Large">Large · needs extra space</option></select></label>
                   <label class="field full"><span>How would you like to pay?</span><select name="payer"><option value="business">Pay now</option><option value="recipient">Client pays on delivery</option></select></label>
                   </section>
                 </div>
-                <div class="booking-mobile-controls"><button class="secondary-button hidden" id="bookingBack" type="button">← Back</button><button class="primary-button" id="bookingNext" type="button">Continue <span>→</span></button></div>
+                <div class="booking-mobile-controls"><button class="booking-back-button hidden" id="bookingBack" type="button">← Back</button><button class="booking-next-button" id="bookingNext" type="button">Next <span aria-hidden="true">→</span></button></div>
                 <div class="booking-payment"><div><span>Estimated shared-run delivery fee</span><strong id="customerFeePreview">₦1,500</strong><small id="payerHint">Final fee is calculated by the server.</small></div><div class="payment-method" id="paymentMethod"><span class="payment-icon">₦</span><span><strong id="paymentMethodTitle">Payment due</strong><small id="paymentMethodNote">Secure checkout by Paystack</small></span><b>›</b></div></div>
                 <button class="primary-button pay-button" type="submit" id="customerSubmitButton">Book and continue <span>→</span></button>
                 <p class="payment-demo-note">Business-paid parcels use secure Paystack checkout. Recipient-paid parcels are due on receipt and can be dispatched.</p>

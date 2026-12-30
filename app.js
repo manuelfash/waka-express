@@ -629,22 +629,22 @@
     addressInput.required = !selfDrop;
   }
 
-  const bookingStepTitles = ['Who’s receiving this parcel?', 'Where and when should it arrive?', 'What are we sending?'];
-  const bookingStepLabels = ['DETAILS', 'DESTINATION', 'PARCEL & PAYMENT'];
+  const bookingStepTitles = ['Who’s receiving this parcel?', 'Pickup and drop-off', 'Choose a delivery time', 'Parcel and payment'];
+  const bookingStepLabels = ['RECIPIENT', 'ROUTE', 'SCHEDULE', 'REVIEW'];
   function setBookingStep(index) {
-    bookingStep = Math.max(0, Math.min(2, index));
+    bookingStep = Math.max(0, Math.min(3, index));
     $$('.booking-step-panel').forEach((panel, panelIndex) => {
       const active = panelIndex === bookingStep;
       panel.classList.toggle('active', active);
       panel.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 3 · ${bookingStepLabels[bookingStep]}`;
+    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 4 · ${bookingStepLabels[bookingStep]}`;
     $('#bookingProgressTitle').textContent = bookingStepTitles[bookingStep];
-    $('#bookingProgressBar').style.width = `${((bookingStep + 1) / 3) * 100}%`;
+    $('#bookingProgressBar').style.width = `${((bookingStep + 1) / 4) * 100}%`;
     $('#bookingBack').classList.toggle('hidden', bookingStep === 0);
-    $('#bookingNext').classList.toggle('hidden', bookingStep === 2);
-    $('#customerSubmitButton').classList.toggle('mobile-final-submit', bookingStep === 2);
-    $('#customerBookingForm').classList.toggle('review-step', bookingStep === 2);
+    $('#bookingNext').classList.toggle('hidden', bookingStep === 3);
+    $('#customerSubmitButton').classList.toggle('mobile-final-submit', bookingStep === 3);
+    $('#customerBookingForm').classList.toggle('review-step', bookingStep === 3);
   }
 
   function setBusinessSignupMode(enabled) {
@@ -1976,7 +1976,7 @@
   $('#deliveryForm').elements.serviceDate.addEventListener('change', () => { syncDailyRouteOptions($('#deliveryForm')); updateFeePreview(); });
   ['time', 'size'].forEach(name => $('#deliveryForm').elements[name].addEventListener('change', updateFeePreview));
   $('#customerBookingForm').addEventListener('submit', event => {
-    if (window.matchMedia('(max-width: 760px)').matches && bookingStep < 2) {
+    if (window.matchMedia('(max-width: 760px)').matches && bookingStep < 3) {
       event.preventDefault();
       $('#bookingNext').click();
       return;
