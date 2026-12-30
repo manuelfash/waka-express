@@ -37,6 +37,9 @@
   const riderMapMarkers = new Map();
   let riderMapInitialization;
   let googleMapEnabled = false;
+  let googleClientId = '';
+  let businessSignupMode = false;
+  let bookingStep = 0;
   let googleMarkerLibrary;
   let locationPollTimer = null;
   let sharingRunId = null;
@@ -621,6 +624,87 @@
     addressField.classList.toggle('hidden', selfDrop);
     addressInput.disabled = selfDrop;
     addressInput.required = !selfDrop;
+  }
+
+  const bookingStepTitles = ['Who’s receiving this parcel?', 'Where and when should it arrive?', 'What are we sending?'];
+  function setBookingStep(index) {
+    bookingStep = Math.max(0, Math.min(2, index));
+    $$('.booking-step-panel').forEach((panel, panelIndex) => {
+      const active = panelIndex === bookingStep;
+      panel.classList.toggle('active', active);
+      panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+    });
+    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 3`;
+    $('#bookingProgressTitle').textContent = bookingStepTitles[bookingStep];
+    $('#bookingProgressBar').style.width = `${((bookingStep + 1) / 3) * 100}%`;
+    $('#bookingBack').classList.toggle('hidden', bookingStep === 0);
+    $('#bookingNext').classList.toggle('hidden', bookingStep === 2);
+    $('#customerSubmitButton').classList.toggle('mobile-final-submit', bookingStep === 2);
+  }
+
+  function setBusinessSignupMode(enabled) {
+    businessSignupMode = enabled;
+    $('#businessSignupFields').classList.toggle('hidden', !enabled);
+    $('#businessSignupName').required = enabled;
+    $('#passwordSigninFields').classList.toggle('hidden', enabled);
+    $$('input', $('#passwordSigninFields')).forEach(input => { input.required = !enabled; });
+    $('#loginButton').classList.toggle('hidden', enabled);
+    $('#authCopy').textContent = enabled
+      ? 'A better way to send from your shop. Create your business workspace with Google.'
+      : 'Sign in with your business account, or continue with Google.';
+    $('#businessSignupToggle').textContent = enabled
+      ? 'Already have an account? Sign in'
+      : 'New to FastDropp? Create a business account';
+    $('#loginError').textContent = '';
+  }
+
+  async function finishGoogleSignIn(credential) {
+    const errorLabel = $('#loginError');
+    errorLabel.textContent = '';
+    try {
+      const result = await apiRequest('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ credential, businessName: businessSignupMode ? $('#businessSignupName').value.trim() : '' })
+      });
+      applyUser(result.user);
+      const loaded = await refreshState(false);
+      if (!loaded) throw new Error('Signed in, but your workspace could not be loaded. Please try again.');
+      showView('customer');
+      updateCustomerFeePreview();
+    } catch (error) {
+      errorLabel.textContent = error.message;
+    }
+  }
+
+  async function initializeGoogleSignIn() {
+    try {
+      const config = await apiRequest('/api/auth/config');
+      googleClientId = config.googleClientId || '';
+    } catch { googleClientId = ''; }
+    if (!googleClientId) {
+      $('#googleSetupNote').classList.remove('hidden');
+      return;
+    }
+    let attempts = 0;
+    const waitForGoogle = () => new Promise(resolve => {
+      const timer = setInterval(() => {
+        attempts += 1;
+        if (window.google?.accounts?.id || attempts >= 50) {
+          clearInterval(timer);
+          resolve(Boolean(window.google?.accounts?.id));
+        }
+      }, 100);
+    });
+    if (!await waitForGoogle()) {
+      $('#googleSetupNote').classList.remove('hidden');
+      $('#googleSetupNote').textContent = 'Google sign in could not load. Check your connection and refresh.';
+      return;
+    }
+    window.google.accounts.id.initialize({ client_id: googleClientId, callback: response => void finishGoogleSignIn(response.credential) });
+    window.google.accounts.id.renderButton($('#googleSignInButton'), {
+      type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill',
+      width: Math.min(360, Math.max(250, $('#loginForm').clientWidth - 44))
+    });
   }
 
   function updatePayerForm() {
@@ -1840,10 +1924,25 @@
       button.disabled = false;
     }
   });
+  $('#businessSignupToggle').addEventListener('click', () => setBusinessSignupMode(!businessSignupMode));
+  $('#bookingNext').addEventListener('click', () => {
+    const panel = $(`.booking-step-panel[data-booking-step="${bookingStep}"]`);
+    const invalid = $$('input, select, textarea', panel).find(field => field.required && !field.disabled && !field.checkValidity());
+    if (invalid) { invalid.reportValidity(); return; }
+    setBookingStep(bookingStep + 1);
+  });
+  $('#bookingBack').addEventListener('click', () => setBookingStep(bookingStep - 1));
   $('#deliveryForm').elements.zone.addEventListener('change', () => { syncDailyRouteOptions($('#deliveryForm')); updateFeePreview(); });
   $('#deliveryForm').elements.serviceDate.addEventListener('change', () => { syncDailyRouteOptions($('#deliveryForm')); updateFeePreview(); });
   ['time', 'size'].forEach(name => $('#deliveryForm').elements[name].addEventListener('change', updateFeePreview));
-  $('#customerBookingForm').addEventListener('submit', createCustomerBooking);
+  $('#customerBookingForm').addEventListener('submit', event => {
+    if (window.matchMedia('(max-width: 760px)').matches && bookingStep < 2) {
+      event.preventDefault();
+      $('#bookingNext').click();
+      return;
+    }
+    void createCustomerBooking(event);
+  });
   $('#customerBookingForm').elements.zone.addEventListener('change', () => { syncDailyRouteOptions($('#customerBookingForm')); updateCustomerFeePreview(); });
   $('#customerBookingForm').elements.serviceDate.addEventListener('change', () => { syncDailyRouteOptions($('#customerBookingForm')); updateCustomerFeePreview(); });
   ['time', 'size'].forEach(name => $('#customerBookingForm').elements[name].addEventListener('change', updateCustomerFeePreview));
@@ -1994,6 +2093,8 @@
   initializeDate();
   updatePickupForm();
   updatePayerForm();
+  setBookingStep(0);
+  void initializeGoogleSignIn();
   apiRequest('/api/auth/me')
     .then(({ user }) => {
       applyUser(user);

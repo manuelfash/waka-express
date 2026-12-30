@@ -53,12 +53,16 @@
       <form class="auth-card" id="loginForm">
         <img src="assets/fastdropp-logo.svg" alt="FastDropp" class="auth-logo" />
         <h1>Welcome back</h1>
-        <p class="auth-copy">Sign in with the account your FastDropp administrator gave you.</p>
-        <label class="field"><span>Email address</span><input type="email" name="email" autocomplete="username" required /></label>
-        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required /></label>
+        <p class="auth-copy" id="authCopy">Sign in with the account your FastDropp administrator gave you.</p>
+        <div class="auth-business-name hidden" id="businessSignupFields"><label class="field"><span>Business name</span><input type="text" id="businessSignupName" maxlength="120" autocomplete="organization" placeholder="e.g. Ade’s Gadgets" /></label><p>We’ll create your business workspace and link it to your Google account.</p></div>
+        <div class="google-signin-wrap"><div id="googleSignInButton"></div><p id="googleSetupNote" class="google-setup-note hidden">Google sign up is being set up. Ask your FastDropp administrator to add the Google client ID.</p></div>
+        <div class="auth-divider"><span>or use your account</span></div>
+        <div id="passwordSigninFields"><label class="field"><span>Email address</span><input type="email" name="email" autocomplete="username" required /></label>
+        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required /></label></div>
         <p class="auth-error" id="loginError" role="alert"></p>
         <button class="primary-button" type="submit" id="loginButton">Sign in <span>→</span></button>
-        <small>Need an account? Contact your FastDropp administrator.</small>
+        <button class="auth-mode-toggle" id="businessSignupToggle" type="button">New to FastDropp? Create a business account</button>
+        <small id="authFootnote">Business accounts can sign in with Google or the details provided by FastDropp.</small>
       </form>
     </section>
     <div class="app-shell hidden" id="appShell">
@@ -99,20 +103,29 @@
             <div class="customer-layout">
               <form class="booking-card" id="customerBookingForm">
                 <div class="booking-card-head"><div><span class="step-number">01</span><div><h2>Book a pickup</h2><p>Tell us about the parcel and where it’s going.</p></div></div><span class="booking-lock">🔒 Secure booking</span></div>
+                <div class="booking-motion-strip" aria-hidden="true"><span class="booking-motion-box">▤</span><i></i><span class="booking-motion-bike">↗</span><i></i><span class="booking-motion-pin">⌖</span><div><strong>One smooth delivery</strong><small>Tell us the details, we’ll handle the ride.</small></div></div>
+                <div class="booking-mobile-progress" aria-live="polite"><span class="booking-progress-count" id="bookingProgressCount">STEP 1 OF 3</span><strong id="bookingProgressTitle">Who’s receiving this parcel?</strong><div class="booking-progress-track"><i id="bookingProgressBar"></i></div></div>
                 <div class="form-grid">
                   <label class="field full"><span>Your business account</span><select name="store" required></select></label>
+                  <section class="booking-step-panel active" data-booking-step="0" aria-label="Recipient and pickup">
                   <label class="field full"><span>How should the parcel be handed to the rider?</span><select name="pickupMethod" required><option value="Rider pickup">Rider picks up from my store</option><option value="Self drop-off">I’ll drop it at the dispatch hub</option></select></label>
                   <label class="field"><span>Recipient name</span><input name="recipient" required placeholder="Person receiving the parcel" /></label>
                   <label class="field"><span>Recipient phone</span><input name="phone" required inputmode="tel" placeholder="080 1234 5678" /></label>
                   <label class="field full" id="pickupAddressField"><span>Pickup address · your store</span><input name="pickupAddress" required placeholder="Shop name, Computer Village, Ikeja" /></label>
+                  </section>
+                  <section class="booking-step-panel" data-booking-step="1" aria-label="Delivery destination">
                   <label class="field full"><span>Drop-off address · recipient</span><input name="address" required placeholder="Street, landmark, area" /></label>
                   <label class="field"><span>Local govt / area route · closest to recipient</span><select name="zone" required></select></label>
                   <label class="field"><span>Delivery date</span><input type="date" name="serviceDate" required /></label>
                   <label class="field"><span>Departure</span><select name="time" required></select></label>
+                  </section>
+                  <section class="booking-step-panel" data-booking-step="2" aria-label="Parcel and payment">
                   <label class="field"><span>Parcel description</span><input name="item" required placeholder="e.g. Phone and charger" /></label>
                   <label class="field"><span>Parcel size</span><select name="size"><option value="Small">Small · fits in a bag</option><option value="Medium">Medium · shoebox size</option><option value="Large">Large · needs extra space</option></select></label>
                   <label class="field full"><span>How would you like to pay?</span><select name="payer"><option value="business">Pay now</option><option value="recipient">Client pays on delivery</option></select></label>
+                  </section>
                 </div>
+                <div class="booking-mobile-controls"><button class="secondary-button hidden" id="bookingBack" type="button">← Back</button><button class="primary-button" id="bookingNext" type="button">Continue <span>→</span></button></div>
                 <div class="booking-payment"><div><span>Estimated shared-run delivery fee</span><strong id="customerFeePreview">₦1,500</strong><small id="payerHint">Final fee is calculated by the server.</small></div><div class="payment-method" id="paymentMethod"><span class="payment-icon">₦</span><span><strong id="paymentMethodTitle">Payment due</strong><small id="paymentMethodNote">Secure checkout by Paystack</small></span><b>›</b></div></div>
                 <button class="primary-button pay-button" type="submit" id="customerSubmitButton">Book and continue <span>→</span></button>
                 <p class="payment-demo-note">Business-paid parcels use secure Paystack checkout. Recipient-paid parcels are due on receipt and can be dispatched.</p>
@@ -353,6 +366,7 @@
     </div>
     <div class="toast" id="toast" role="status"></div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="app.js"></script>
   </body>
 </html>

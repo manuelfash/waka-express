@@ -1030,6 +1030,9 @@ async function handleApi(req, res, url) {
       googleMapsMapId: process.env.GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'
     });
   }
+  if (req.method === 'GET' && url.pathname === '/api/auth/config') {
+    return sendJson(res, 200, { googleClientId: process.env.GOOGLE_CLIENT_ID || '' });
+  }
   const pathname = url.pathname;
   const method = req.method;
   const secure = process.env.NODE_ENV === 'production';
@@ -1240,6 +1243,74 @@ async function handleApi(req, res, url) {
     const account = result.rows[0];
     if (!account || !(await verifyPassword(password, account.password_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'Email or password is incorrect.');
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await pool.query('DELETE FROM sessions WHERE expires_at <= now()');
+    await pool.query(
+      'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + ($3 * interval \'1 hour\'))',
+      [tokenHash, account.id, sessionHours]
+    );
+    return sendJson(res, 200, {
+      user: { id: account.id, email: account.email, role: account.role, storeId: account.store_id, name: account.full_name, mustChangePassword: account.password_reset_required }
+    }, { 'Set-Cookie': sessionCookie(token, secure) });
+  }
+
+  if (method === 'POST' && pathname === '/api/auth/google') {
+    requireSameOrigin(req);
+    const body = await readJson(req);
+    const credential = String(body.credential || '');
+    const businessName = String(body.businessName || '').trim();
+    assert(process.env.GOOGLE_CLIENT_ID, 'Google sign in is not configured yet.', 'google_not_configured');
+    assert(credential.length > 100 && credential.length <= 12000, 'Google sign in did not return a valid credential. Please try again.');
+    const tokenInfoResponse = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+    const tokenInfo = await tokenInfoResponse.json().catch(() => ({}));
+    if (!tokenInfoResponse.ok || tokenInfo.aud !== process.env.GOOGLE_CLIENT_ID
+        || !['accounts.google.com', 'https://accounts.google.com'].includes(tokenInfo.iss)
+        || Number(tokenInfo.exp) * 1000 <= Date.now() || tokenInfo.email_verified !== 'true') {
+      throw new HttpError(401, 'invalid_google_credential', 'Google could not verify this sign in. Please try again.');
+    }
+    const email = String(tokenInfo.email || '').trim().toLowerCase();
+    const googleName = String(tokenInfo.name || tokenInfo.given_name || '').trim().slice(0, 120);
+    assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Google did not provide a valid email address.');
+    let accountResult = await pool.query('SELECT * FROM users WHERE lower(email) = $1', [email]);
+    let account = accountResult.rows[0];
+    if (account && (account.role !== 'customer' || !account.active)) {
+      throw new HttpError(403, 'google_account_not_allowed', 'This Google account is not linked to an active business customer account.');
+    }
+    if (!account) {
+      assert(businessName.length >= 2 && businessName.length <= 120, 'Enter your business name to create your business account.');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        accountResult = await client.query('SELECT * FROM users WHERE lower(email) = $1 FOR UPDATE', [email]);
+        account = accountResult.rows[0];
+        if (!account) {
+          const storeId = crypto.randomUUID();
+          const storeColor = ['green', 'purple', 'orange', 'blue', 'pink'][Math.floor(Math.random() * 5)];
+          const storeShort = initials(businessName).slice(0, 3) || 'BC';
+          await client.query(
+            'INSERT INTO stores (id, name, short, color) VALUES ($1, $2, $3, $4)',
+            [storeId, businessName, storeShort, storeColor]
+          );
+          const temporaryHash = await hashPassword(crypto.randomBytes(32).toString('base64url'));
+          const created = await client.query(
+            `INSERT INTO users (id, email, password_hash, role, store_id, full_name)
+             VALUES ($1, $2, $3, 'customer', $4, $5) RETURNING *`,
+            [crypto.randomUUID(), email, temporaryHash, storeId, googleName || businessName]
+          );
+          account = created.rows[0];
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw mapDbError(error);
+      } finally {
+        client.release();
+      }
+      if (account.role !== 'customer' || !account.active) {
+        throw new HttpError(403, 'google_account_not_allowed', 'This Google account is not linked to an active business customer account.');
+      }
     }
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -2288,7 +2359,7 @@ function serveStatic(req, res, pathname) {
       'Content-Type': mimeTypes[path.extname(target)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-cache',
-      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://unpkg.com https://*.tile.openstreetmap.org; script-src 'self' https://unpkg.com; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'"
+      'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://unpkg.com https://*.tile.openstreetmap.org https://accounts.google.com; script-src 'self' https://unpkg.com https://accounts.google.com; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com; frame-src https://accounts.google.com; base-uri 'self'; frame-ancestors 'none'"
     });
     res.end(contents);
   });
