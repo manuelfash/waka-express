@@ -629,8 +629,7 @@
     addressInput.required = !selfDrop;
   }
 
-  const bookingStepTitles = ['Who’s receiving this parcel?', 'Pickup and drop-off', 'Choose a delivery time', 'Parcel and payment'];
-  const bookingStepLabels = ['RECIPIENT', 'ROUTE', 'SCHEDULE', 'REVIEW'];
+  const bookingStepTitles = ['Who are we delivering to?', 'Pickup and drop-off', 'Choose a delivery date and time', 'Parcel and payment'];
   function setBookingStep(index) {
     bookingStep = Math.max(0, Math.min(3, index));
     $$('.booking-step-panel').forEach((panel, panelIndex) => {
@@ -638,7 +637,7 @@
       panel.classList.toggle('active', active);
       panel.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 4 · ${bookingStepLabels[bookingStep]}`;
+    $('#bookingProgressCount').textContent = `STEP ${bookingStep + 1} OF 4`;
     $('#bookingProgressTitle').textContent = bookingStepTitles[bookingStep];
     $('#bookingProgressBar').style.width = `${((bookingStep + 1) / 4) * 100}%`;
     $('#bookingBack').classList.toggle('hidden', bookingStep === 0);
